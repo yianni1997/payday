@@ -23,7 +23,7 @@ const ctx = {
 ctx.window = ctx; ctx.self = ctx; ctx.globalThis = ctx;
 vm.createContext(ctx);
 vm.runInContext(code + `
-;globalThis.__api = {parseActivityText, guessPasteSrc, addImport, applyDocs, lbSummary, lbSummary, lbCode, lbAccounts, S, calc, periodList, todayIso, addDays, r2, parseQuery, billDates, billPaid, safeInfo, debtSim, sinkShare, whatIf, noSpendInfo, biggestChange, netWorth, gasStats, icsText, plan, addMonthsIso, paychecksUntil, watchArrived, parseStub, cardCycle, dupGroups, unusualCharges, ruleReach, moneyInMatches, recapData, taxData, roundUps, norm, sureFund, checkinData, checkinDue, forecastInfo, upcomingPaychecks, parseBankText, debtBal, challengeInfo, suggestedLimits, tagSpent, weekSpent, monthlyNeed};`, ctx, { filename: "app.js+plan.js" });
+;globalThis.__api = {PL, pendingForPaycheck, pullForce, pendingAuto, closeoutInfo, parseActivityText, guessPasteSrc, addImport, applyDocs, lbSummary, lbSummary, lbCode, lbAccounts, S, calc, periodList, todayIso, addDays, r2, parseQuery, billDates, billPaid, safeInfo, debtSim, sinkShare, whatIf, noSpendInfo, biggestChange, netWorth, gasStats, icsText, plan, addMonthsIso, paychecksUntil, watchArrived, parseStub, cardCycle, dupGroups, unusualCharges, ruleReach, moneyInMatches, recapData, taxData, roundUps, norm, sureFund, checkinData, checkinDue, forecastInfo, upcomingPaychecks, parseBankText, debtBal, challengeInfo, suggestedLimits, tagSpent, weekSpent, monthlyNeed};`, ctx, { filename: "app.js+plan.js" });
 const A = ctx.__api;
 
 let pass = 0, fail = 0;
@@ -398,6 +398,47 @@ Y-day
   A.addImport(rr);
   const left = A.S.inbox.items.filter(i => i.status === "pending").map(i => i.desc);
   eq("paste import: older charge kept, duplicate of a confirmed charge and the card payment not sent to Review", left, ["NICOKICK"]);
+}
+
+
+// ---------- pending charges: send early, recognize the posted copy, warn at close-out ----------
+{
+  reset("2026-11-26");
+  A.S.recon = {matches: []}; A.S.amazon = {ships: []};
+  A.S.periods["2026-11-13"] = {kind: "period", date: "2026-11-13", amount: 1700, txns: []};
+  const rows = () => ([
+    {date: "2026-11-25", desc: "PAYMENT TO CHASE CARD ENDING IN 7440 11/25", flow: -68.81, src: "chase_bank", outcome: "pending"},
+    {date: "2026-11-25", desc: "PAYMENT-THANK YOU", flow: 68.81, src: "chase_amazon", outcome: "pending"},
+    {date: "2026-11-24", desc: "Amazon", flow: -12.56, src: "chase_amazon", outcome: "pending"}]);
+  A.PL.last = {start: "2026-11-13", end: "2026-11-26", at: ctx.Date.now(), notes: [], rows: rows()};
+  eq("pending: only the real charge counts, not the card payment's two sides", A.pendingForPaycheck("2026-11-13").map(r => r.desc), ["Amazon"]);
+  eq("pending: close-out checklist sees it", A.closeoutInfo("2026-11-13").pend.length, 1);
+  eq("pending: card payment rows are recognized as nothing-to-do", [A.pendingAuto(rows()[0]), A.pendingAuto(rows()[1]), A.pendingAuto(rows()[2])], [true, true, false]);
+
+  // old pulls are ignored
+  A.PL.last.at = ctx.Date.now() - 6 * 864e5;
+  eq("pending: a pull from 6 days ago isn't used", A.pendingForPaycheck("2026-11-13").length, 0);
+  A.PL.last.at = ctx.Date.now();
+
+  // send it to Review early
+  A.pullForce(2);
+  const early = A.S.inbox.items.filter(i => i.status === "pending");
+  eq("early: lands in Review, marked early", [early.length, early[0].desc, early[0].flow, early[0].early === true], [1, "Amazon", -12.56, true]);
+  eq("early: no longer listed as pending at close-out", A.closeoutInfo("2026-11-13").pend.length, 0);
+
+  // the posted copy arrives while the early one is still waiting in Review: hidden as a duplicate
+  A.addImport({id: "p1", src: "chase_amazon", flip: false, range: ["2026-11-13", "2026-11-26"], items: [{date: "2026-11-26", desc: "AMAZON MKTPL*AB12", flow: -12.56}]});
+  eq("early: posted copy hidden as a duplicate, early one stays", [A.S.inbox.items.filter(i => i.status === "pending").length, A.S.inbox.items.filter(i => i.status === "dup").length], [1, 1]);
+
+  // confirmed early (or added by hand with +): the posted copy is also hidden
+  reset("2026-11-26");
+  A.S.periods["2026-11-13"] = {kind: "period", date: "2026-11-13", amount: 1700, txns: [{id: "m1", date: "2026-11-24", desc: "Amazon", fund: "personal", amount: 12.56, src: "manual"}]};
+  A.addImport({id: "p2", src: "chase_amazon", flip: false, range: ["2026-11-13", "2026-11-26"], items: [{date: "2026-11-25", desc: "AMAZON MKTPL*AB12", flow: -12.56}]});
+  eq("added by hand: posted copy hidden, nothing double counted", [A.S.inbox.items.filter(i => i.status === "pending").length, A.S.inbox.items.filter(i => i.status === "dup").length], [0, 1]);
+
+  // but a different amount is NOT hidden (a gas hold that posts for more)
+  A.addImport({id: "p3", src: "chase_amazon", flip: false, range: ["2026-11-13", "2026-11-26"], items: [{date: "2026-11-25", desc: "SHEETZ", flow: -40.12}]});
+  eq("a different amount still shows up in Review", A.S.inbox.items.filter(i => i.status === "pending").map(i => i.desc), ["SHEETZ"]);
 }
 
 setTimeout(() => { console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0); }, 50);

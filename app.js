@@ -39,8 +39,9 @@ const SOURCES = {
 };
 /* ---------- version ---------- */
 // Bump APP_VERSION (and the cache name in sw.js to match) with every update, and add a line to CHANGES.
-const APP_VERSION = 51, APP_DATE = "2026-11-13";
+const APP_VERSION = 52, APP_DATE = "2026-11-26";
 const CHANGES = [
+  [52, "2026-11-26", "Send a pending charge to Review early (the posted copy is recognized later), and the close-out checklist now lists charges still pending at the bank."],
   [51, "2026-11-13", "Paste from PayPal: copy a PayPal activity page (or your card’s page or statement) and paste it on the Import tab or in Match a statement. The statement check also shows what it saw when it finds nothing."],
   [50, "2026-11-10", "LifeBud stays current even when Payday is closed: your Payday server rebuilds the summary on every scheduled run (every 3 hours), using Payday's own code, with fresh bank balances. Payday also sends the summary right away when you close or leave it. Needs the server update (SETUP-PLAID.txt, LifeBud auto-refresh)."],
   [49, "2026-11-10", "Safer LifeBud link: the LifeBud code no longer contains your Google login. It now holds a one-time key for a read-only LifeBud sign-in that can only read the summary. Needs the server update and one Firestore rule (SETUP-PLAID.txt, LifeBud section). Make a new code and paste it in LifeBud."],
@@ -809,7 +810,7 @@ function viewReview(){
     const ghead = grp.length > 1 && grp[0] === it ? `<div class="row" style="justify-content:space-between;margin:6px 0"><b class="small">${esc(it.desc)} ×${grp.length}, ${esc(short(it.date))}</b><button class="btn ghost sm" data-act="gexp" data-k="${esc(gk)}">Group them again</button></div>` : "";
     if (compact) return hdr + ghead + compactRow(it, picked);
     return hdr + ghead + `<article class="rv ${picked ? "picked" : ""}" data-rid="${esc(it.id)}">
-      ${isNewItem(it) ? `<span class="chip" style="background:var(--income);color:#fff;float:right;margin-left:6px">New</span>` : ""}<div class="top">${S.rsel ? `<input type="checkbox" class="rck" data-rsel="${esc(it.id)}" ${picked ? "checked" : ""} aria-label="Select ${esc(it.desc)}">` : ""}<div class="mid"><button class="desc linkish" data-act="edit-item" data-id="${esc(it.id)}" aria-label="Rename or add details">${esc(it.desc)}<span class="pen" aria-hidden="true">✎</span></button>${it.details?`<div class="details">${esc(it.details)}</div>`:""}<div class="meta">${esc(short(it.date))} • <span class="chip">${esc(SOURCES[it.src]||it.src)}</span></div></div>
+      ${isNewItem(it) ? `<span class="chip" style="background:var(--income);color:#fff;float:right;margin-left:6px">New</span>` : ""}${it.early ? `<span class="chip" style="float:right;margin-left:6px">Sent early, was pending</span>` : ""}<div class="top">${S.rsel ? `<input type="checkbox" class="rck" data-rsel="${esc(it.id)}" ${picked ? "checked" : ""} aria-label="Select ${esc(it.desc)}">` : ""}<div class="mid"><button class="desc linkish" data-act="edit-item" data-id="${esc(it.id)}" aria-label="Rename or add details">${esc(it.desc)}<span class="pen" aria-hidden="true">✎</span></button>${it.details?`<div class="details">${esc(it.details)}</div>`:""}<div class="meta">${esc(short(it.date))} • <span class="chip">${esc(SOURCES[it.src]||it.src)}</span></div></div>
       <div class="amt num ${it.flow>0?"in":""}">${it.flow>0?"+"+money(it.flow):money(-it.flow)}</div></div>
       ${fundSeg(it)}
       <div class="row" style="justify-content:space-between"><span class="small muted">${esc(where)} • <button class="linkish small" data-act="why" data-id="${esc(it.id)}" style="font-weight:400;text-decoration:underline">Why this guess?</button></span>
@@ -1234,8 +1235,8 @@ function pullSheet(){
     const g = rows.filter(r => r.outcome === k).sort((a,b) => b.date.localeCompare(a.date)); if (!g.length) return "";
     return `<h3 style="margin:18px 0 6px;display:flex;align-items:center;gap:8px"><span style="width:10px;height:10px;border-radius:5px;background:${col};display:inline-block"></span>${esc(label)} (${g.length})</h3>
       <div class="list">${g.map(r => `<div class="tx" style="cursor:default;align-items:flex-start"><span class="mid"><span class="d" style="display:block;white-space:normal">${esc(r.desc)}</span>
-        <span class="c">${esc(short(r.date))} • ${esc(r.acct || SOURCES[r.src] || r.src)}${r.note ? `<br>${esc(r.note)}` : ""}</span>
-        ${["seen","paid","outside"].includes(k) ? `<button class="btn ghost sm" style="margin-top:8px" data-act="pull-force" data-i="${r.i}">Send to Review anyway</button>` : ""}</span>
+        <span class="c">${esc(short(r.date))} • ${esc(r.acct || SOURCES[r.src] || r.src)}${r.note && k !== "pending" ? `<br>${esc(r.note)}` : (k === "pending" && !pendingAuto(r) ? `<br>Not posted yet, so it isn’t counted. It shows up on its own once the bank posts it, or you can send it now.` : "")}</span>
+        ${["seen","paid","outside"].includes(k) ? `<button class="btn ghost sm" style="margin-top:8px" data-act="pull-force" data-i="${r.i}">Send to Review anyway</button>` : ""}${k === "pending" ? (pendingAuto(r) ? `<br><span class="muted">A card payment or reload. Payday leaves these out once they post, so there’s nothing to do.</span>` : `<br>Amounts can change when it posts (gas, restaurants with tips), so only do this if you’re sure of the amount.<br><button class="btn ghost sm" style="margin-top:8px" data-act="pull-force" data-i="${r.i}">Send to Review now</button>`) : ""}</span>
         <span class="a num ${r.flow > 0 ? "inc" : ""}">${r.flow > 0 ? "+" + money(r.flow) : money(-r.flow)}</span></div>`).join("")}</div>`;
   }).join("");
   openSheet(`<h2>What the pull found</h2>
@@ -1245,13 +1246,22 @@ function pullSheet(){
     ${groups}
     <div class="row" style="justify-content:flex-end;margin-top:16px;position:sticky;bottom:0;background:var(--bg);padding-top:10px"><button class="btn ghost" data-act="close">Close</button>${nReview ? `<button class="btn" data-act="pull-review">Go to Review (${nReview})</button>` : ""}</div>`);
 }
+function pendingAuto(r){ const it = {src: r.src, desc: r.desc, orig: r.desc, flow: r.flow}; return isCardPayment(it) || isOwnReload(it); }
+// Charges from your last pull that are still pending at the bank and fall in this paycheck (card payments and reloads don't count as spending).
+function pendingForPaycheck(p){
+  const L = PL.last; if (!L || !L.rows || Date.now() - (L.at || 0) > 4 * 864e5) return [];
+  const end = periodEnd(p);
+  return L.rows.filter(r => r.outcome === "pending" && r.flow < 0 && r.date >= p && r.date <= end && !pendingAuto(r));
+}
 function pullForce(i){
   const row = PL.last && PL.last.rows[i]; if (!row) return;
+  const early = row.outcome === "pending";
   const it = {id: uid(), fp: hash("forced|" + uid()), src: row.src, date: row.date, desc: row.desc, orig: row.desc, flow: row.flow, status: "pending"};
+  if (early) it.early = true;
   it.fund = suggest(it);
   const nm = (S.rules.names || {})[norm(row.desc)]; if (nm) it.desc = nm;
   S.inbox.items.push(it); saveInbox();
-  row.outcome = "review"; row.note = "You sent this to Review.";
+  row.outcome = "review"; row.note = early ? "You sent this to Review while it was still pending." : "You sent this to Review.";
   lsSet("payday-lastpull", JSON.stringify(PL.last));
   renderTabs(); pullSheet(); toast("Sent to Review.");
 }
@@ -1498,7 +1508,7 @@ function closeoutInfo(p){
   const toMove = L ? Math.max(0, L.left) : 0;
   const months = [...new Set([p.slice(0, 7), end.slice(0, 7)])];
   const unmatched = reconDue(months);
-  return {p, end, c, L, inReview, amazonUnlabeled, toMove, unmatched};
+  return {p, end, c, L, inReview, amazonUnlabeled, toMove, unmatched, pend: pendingForPaycheck(p)};
 }
 function closeoutDue(){
   const list = periodList(), latest = list[list.length - 1], today = todayIso();
@@ -1513,6 +1523,7 @@ function closeoutSheet(p){
     <p class="muted" style="margin:-6px 0 12px">${esc(short(p))} to ${esc(short(I.end))}. Finish the checklist, then close it. You can still edit it after.</p>
     <div class="list" style="padding:0">
       ${item(!I.inReview, I.inReview ? `<b>${I.inReview}</b> charge${I.inReview===1?"":"s"} from this paycheck still in Review` : "Nothing left in Review", `<button class="btn sm" data-act="co-review">Review</button>`)}
+      ${item(!I.pend.length, I.pend.length ? `<b>${I.pend.length}</b> charge${I.pend.length===1?"":"s"} (${money(I.pend.reduce((a, r) => a - r.flow, 0))}) still pending at the bank, not counted yet. Closing now means adding ${I.pend.length===1?"it":"them"} later changes this paycheck’s leftover.` : "No pending charges from your last pull", `<button class="btn ghost sm" data-act="pull-results">See them</button>`)}
       ${I.L ? item(I.toMove < 0.005, I.toMove >= 0.005 ? `<b>${money(I.toMove)}</b> still to move to savings` : "Savings all moved", `<button class="btn sm" data-act="save-moved">I moved it</button>`) : ""}
       ${item(!I.amazonUnlabeled, I.amazonUnlabeled ? `<b>${I.amazonUnlabeled}</b> Amazon charge${I.amazonUnlabeled===1?"":"s"} without a label` : "Amazon charges labeled", `<button class="btn ghost sm" data-act="co-amazon" data-p="${p}">Label</button>`)}
       ${item(!I.unmatched.length, I.unmatched.length ? `Statement not matched yet: ${esc(I.unmatched.map(u => SOURCES[u.src] + " (" + monthName(u.month) + ")").join(", "))}` : "Statements matched", `<button class="btn ghost sm" data-act="recon-open" data-src="${esc((I.unmatched[0] || {}).src || "")}" data-m="${esc((I.unmatched[0] || {}).month || "")}">Match</button>`)}
@@ -1526,7 +1537,7 @@ function closeoutSheet(p){
       <div class="row" style="justify-content:space-between;padding:8px 14px;border-top:1px solid var(--line)"><span>Gas</span><b class="num">${money(c.gasSpent)} of ${money(c.gasBudget)}</b></div>
       ${I.L ? `<div class="row" style="justify-content:space-between;padding:8px 14px;border-top:1px solid var(--line)"><span>Savings moved</span><b class="num">${money(I.L.moved)} of ${money(r2(I.L.before + I.L.owed))}</b></div>` : ""}
     </div>
-    <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn ghost" data-act="close">Not yet</button><button class="btn" data-act="co-close" data-p="${p}">${I.inReview || I.toMove >= 0.005 || I.amazonUnlabeled || I.unmatched.length ? "Close anyway" : "Close paycheck"}</button></div>`);
+    <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn ghost" data-act="close">Not yet</button><button class="btn" data-act="co-close" data-p="${p}">${I.inReview || I.toMove >= 0.005 || I.amazonUnlabeled || I.unmatched.length || I.pend.length ? "Close anyway" : "Close paycheck"}</button></div>`);
 }
 
 /* =====================================================================
@@ -3057,6 +3068,9 @@ function addImport(r){
     const amt = it.flow < 0 ? -it.flow : it.flow;
     const hitC = confirmed.find(t => !used.has(t.id) && Math.abs(Math.abs(+t.amount) - amt) < 0.005 && within(t.date, it.date, 4) && (t.fund === "income") === (it.flow > 0 && it.fund === "income"));
     if (hitC && it.fund !== "skip"){ logMerge(it, {desc: hitC.desc, date: hitC.date, amount: Math.abs(+hitC.amount), src: hitC.src, where: `confirmed in the ${short(hitC.p)} paycheck`}); used.add(hitC.id); it.status = "dup"; it.dupNote = `Already in your ${short(hitC.p)} paycheck as “${hitC.desc}” on ${short(hitC.date)}.`; dupCount++; L(raw, "dup", it.dupNote); S.inbox.items.push(it); continue; }
+    // already sent to Review early while it was pending?
+    const hitE = S.inbox.items.find(o => o.early && o.status === "pending" && !used.has(o.id) && o.src === it.src && Math.abs(o.flow - it.flow) < 0.005 && within(o.date, it.date, 4));
+    if (hitE){ used.add(hitE.id); hitE.early = false; it.status = "dup"; it.dupNote = `Same charge you sent to Review early while it was pending (“${hitE.desc}” on ${short(hitE.date)}).`; logMerge(it, {desc: hitE.desc, date: hitE.date, amount: Math.abs(hitE.flow), src: hitE.src, where: "in Review"}); dupCount++; L(raw, "dup", it.dupNote); S.inbox.items.push(it); continue; }
     // overlaps with another account still in review?
     const hitI = S.inbox.items.find(o => o.status === "pending" && !used.has(o.id) && o.src !== it.src && Math.abs(o.flow - it.flow) < 0.005 && within(o.date, it.date, 4) && (o.src === "paypal" || it.src === "paypal"));
     if (hitI){

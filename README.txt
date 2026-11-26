@@ -107,3 +107,10 @@ through the usual steps: duplicates caught, card payments and reloads left out, 
 it in Review. Pending rows are skipped until they post. No server update is needed for this version.
 Note: PayPal's general Activity page only lists card purchases that went through PayPal. Purchases where you
 tapped or typed the card directly are on the card's own page or statement.
+
+PENDING CHARGES (version 52)
+In "What the pull found", a pending charge now has "Send to Review now". Use it when you're sure of the amount,
+for example before closing out a paycheck. When the posted copy arrives later, Payday hides it as a duplicate of
+the one you sent (same amount, within 4 days). Card payments and reloads show "nothing to do", because Payday leaves
+them out anyway. The close-out checklist now lists charges still pending from your last pull.
+Charges you add by hand with + are also recognized when the posted copy arrives. No server update is needed.
