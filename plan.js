@@ -140,7 +140,9 @@ function cacheBalances(){
   for (const it of PL.items) for (const a of (it.accounts || [])) {
     if (typeof a.current !== "number" && typeof a.available !== "number") continue;
     const v = {name: a.name, mask: a.mask || "", inst: it.institution, type: a.type, subtype: a.subtype || "", cur: a.current, avail: a.available, limit: a.limit, at: todayIso()};
-    if (JSON.stringify(b[a.id]) !== JSON.stringify(v)){ b[a.id] = v; changed = true; }
+    // ts = when this balance was checked, live = it came straight from the bank (not Plaid's stored copy). A live check always stamps a new time.
+    const old = b[a.id], live = it.live === true, same = old && ["name", "mask", "inst", "type", "subtype", "cur", "avail", "limit"].every(k => old[k] === v[k]);
+    if (!same || live){ b[a.id] = {...v, ts: Date.now(), live}; changed = true; }
   }
   if (changed){ plan().balances = b; savePlan(); }
 }
@@ -509,12 +511,15 @@ function viewNetWorth(){
   const first = H[0], chg = first && H.length > 1 ? r2(N.total - first.v) : null;
   const row = r => `<div class="cat" style="grid-template-columns:1fr auto"><span>${r.from === "manual" ? `<button class="linkish" style="font-weight:400" data-act="pl-edit" data-kind="assets" data-id="${esc(r.id)}">${esc(r.name)} <span class="pen">✎</span></button>` : r.from === "savings" ? `${esc(r.name)}` : r.from === "debt" ? `<button class="linkish" style="font-weight:400" data-tab="debt">${esc(r.name)} <span class="small muted">(debt payoff)</span></button>` : `${esc(r.name)} <span class="small muted">(bank)</span>`}</span><span class="num">${r.v < 0 ? "−" + money0(-r.v) : money0(r.v)}</span></div>`;
   const bankAt = Object.values(P.balances || {}).map(a => a.at).sort().pop();
+  const bankTs = Math.max(0, ...Object.values(P.balances || {}).map(a => a.ts || 0)), bankLive = Object.values(P.balances || {}).some(a => a.live);
+  const bankWhen = bankTs ? `as of ${esc(balTime(bankTs))} (${bankLive ? "checked live" : "stored by Plaid, may be hours old"})` : `from ${esc(short(bankAt))}`;
+  const refreshBtn = plaidUrl() ? ` <button class="linkish small" data-act="plaid-refresh" style="font-weight:400;text-decoration:underline">Update from your banks now</button>` : "";
   return `${planTop("Net worth", true)}
     <div class="stats"><div class="stat"><div class="v num" style="color:${N.total < 0 ? "var(--neg)" : "var(--pos)"}">${money0(N.total)}</div><div class="k">Net worth</div></div><div class="stat"><div class="v num">${money0(N.have)}</div><div class="k">You have</div></div><div class="stat"><div class="v num">${money0(N.owe)}</div><div class="k">You owe</div></div></div>
     ${H.length > 1 ? `<div class="panel"><h3>Over time</h3><p class="small muted" style="margin:2px 0 8px">${chg !== null ? `${chg >= 0 ? "Up" : "Down"} ${money0(Math.abs(chg))} since ${esc(short(first.d))}. ` : ""}A point is saved each time it changes.</p>${lineChart(H.slice(-60))}</div>` : ""}
     <div class="panel"><div class="row" style="justify-content:space-between"><h2>What’s counted</h2><button class="btn sm" data-act="pl-add" data-kind="assets">Add</button></div>
       ${N.rows.length ? `<div style="margin-top:8px">${N.rows.sort((a, b) => b.v - a.v).map(row).join("")}</div>` : emptyLine("Add what you own (car, retirement, cash) and what you owe. Connected bank balances are added automatically.")}
-      <p class="small muted" style="margin:10px 0 0">${Object.keys(P.balances || {}).length ? `Bank balances from ${esc(short(bankAt))}. They refresh when you open Accounts.` : plaidUrl() ? "Open the Accounts tab to add your bank balances. Your server needs the v42 update (see SETUP-PLAID.txt)." : "Connect banks on the Accounts tab to add balances automatically."} </p>
+      <p class="small muted" style="margin:10px 0 0">${Object.keys(P.balances || {}).length ? `Bank balances ${bankWhen}.${refreshBtn}` : plaidUrl() ? "Open the Accounts tab to add your bank balances. Your server needs the v42 update (see SETUP-PLAID.txt)." : "Connect banks on the Accounts tab to add balances automatically."} </p>
       <label class="row" style="gap:10px;flex-wrap:nowrap;margin-top:10px;cursor:pointer"><input type="checkbox" data-act="nw-sav" style="width:20px;height:20px" ${P.opts.nwSavings ? "checked" : ""}><span class="small">Count my savings balance from Savings goals (${money0(savingsPool())}). Leave off if a bank or item above already includes it.</span></label></div>`;
 }
 function viewGas(){

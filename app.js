@@ -39,8 +39,9 @@ const SOURCES = {
 };
 /* ---------- version ---------- */
 // Bump APP_VERSION (and the cache name in sw.js to match) with every update, and add a line to CHANGES.
-const APP_VERSION = 52, APP_DATE = "2026-11-26";
+const APP_VERSION = 53, APP_DATE = "2026-11-28";
 const CHANGES = [
+  [53, "2026-11-28", "Refresh list now checks your banks for live balances, shows each account’s balance and how fresh it is, and rewrites LifeBud’s summary every time balances refresh. Live balances need the v53 server update."],
   [52, "2026-11-26", "Send a pending charge to Review early (the posted copy is recognized later), and the close-out checklist now lists charges still pending at the bank."],
   [51, "2026-11-13", "Paste from PayPal: copy a PayPal activity page (or your card’s page or statement) and paste it on the Import tab or in Match a statement. The statement check also shows what it saw when it finds nothing."],
   [50, "2026-11-10", "LifeBud stays current even when Payday is closed: your Payday server rebuilds the summary on every scheduled run (every 3 hours), using Payday's own code, with fresh bank balances. Payday also sends the summary right away when you close or leave it. Needs the server update (SETUP-PLAID.txt, LifeBud auto-refresh)."],
@@ -1123,11 +1124,31 @@ async function plaidCall(action, body = {}){
   if (!res.ok) throw new Error(j.error || "Your server said " + res.status + ".");
   return j;
 }
-function plaidSet(busy, err){ PL.busy = busy || ""; PL.err = err || ""; if (S.view === "accounts" || S.view === "home") render(); }
-async function plaidLoad(){
-  plaidSet("Loading your accounts…");
-  try{ PL.items = (await plaidCall("items")).items; cacheBalances(); plaidSet(""); }
-  catch(e){ PL.items = PL.items || []; plaidSet("", e.message); }
+function plaidSet(busy, err){ PL.busy = busy || ""; PL.err = err || ""; if (S.view === "accounts" || S.view === "home" || S.view === "plan") render(); }
+const balTime = ts => new Date(ts).toLocaleString("en-US", {month: "short", day: "numeric", hour: "numeric", minute: "2-digit"});
+// live = true asks each bank for a live balance (Plaid /accounts/balance/get, needs the v53 server). Otherwise it reads the balance Plaid has stored, which can be hours old.
+async function plaidLoad(live){
+  plaidSet(live ? "Checking your banks for live balances… (a few seconds per bank)" : "Loading your accounts…");
+  try{
+    let j, older = false;
+    if (live){
+      try{ j = await plaidCall("balances"); }
+      catch(e){ if (/Unknown request/i.test(e.message)){ older = true; j = await plaidCall("items"); } else throw e; }
+    } else j = await plaidCall("items");
+    PL.items = j.items; cacheBalances();
+    if (live){
+      const n = j.items.length, k = j.items.filter(it => it.live).length;
+      PL.balNote = older ? "Your server is an older version, so these are the balances Plaid had stored (possibly hours old). Update your server to v53 for live balances (README, “Live balances”)."
+        : !n ? "" : k === n ? "Checked live with your banks at " + balTime(Date.now()) + "."
+        : k ? k + " of " + n + " banks gave a live balance. The rest show the balance Plaid had stored (possibly hours old)."
+        : "Your banks couldn’t give live balances right now, so these are the balances Plaid had stored (possibly hours old).";
+      toast(older ? "Server needs the v53 update for live balances." : k === n && n ? "Balances checked live." : "Balances refreshed.");
+    }
+    plaidSet("");
+    // Tell LifeBud: rewrite the summary with a fresh time, even if no number changed.
+    if (typeof LB !== "undefined") LB.balAt = Date.now();   // so the follow-up send doesn't fetch the balances a second time
+    if (store.cloud && typeof lbPublish === "function") lbPublish(true, {skipBalances: true});
+  }catch(e){ PL.items = PL.items || []; plaidSet("", e.message); }
 }
 function plaidAutoLoad(){ if (plaidUrl() && FB.user && PL.items === null && !PL.busy) plaidLoad(); }
 function loadPlaidLink(){
@@ -1265,6 +1286,14 @@ function pullForce(i){
   lsSet("payday-lastpull", JSON.stringify(PL.last));
   renderTabs(); pullSheet(); toast("Sent to Review.");
 }
+function balLine(a, it){
+  const m = v => typeof v === "number" ? money(v) : "unknown";
+  if (typeof a.current !== "number" && typeof a.available !== "number") return `<span class="muted" style="display:block;font-size:12px">No balance from the bank yet</span>`;
+  const owed = a.type === "credit" || a.type === "loan";
+  const nums = owed ? `Owed ${m(a.current)}${typeof a.limit === "number" ? " of " + money(a.limit) + " limit" : ""}` : `Current ${m(a.current)}${typeof a.available === "number" ? " • Available " + m(a.available) : ""}`;
+  const ts = ((typeof plan === "function" && plan().balances) || {})[a.id];
+  return `<span class="muted" style="display:block;font-size:12px">${nums} • ${it.live ? "checked live" + (ts && ts.ts ? " " + balTime(ts.ts) : "") : "stored by Plaid, may be hours old"}</span>`;
+}
 function viewAccounts(){
   const url = plaidUrl(), signed = !!FB.user, ready = url && signed, items = PL.items || [];
   const per = periodList(), latest = per.length ? per[per.length - 1] : null, cur = per.length ? plaidPick() : null;
@@ -1277,7 +1306,7 @@ function viewAccounts(){
       <div class="row" style="justify-content:space-between"><b>${esc(it.institution)}</b>
         <span>${it.error ? `<button class="btn sm" data-act="plaid-relogin" data-id="${esc(it.itemId)}">Log in again</button> ` : ""}<button class="btn ghost sm" data-act="plaid-remove" data-id="${esc(it.itemId)}">Remove</button></span></div>
       ${it.error ? `<div class="small" style="color:var(--neg);margin-top:4px">${esc(it.error.code === "ITEM_LOGIN_REQUIRED" ? "The bank needs you to sign in again." : it.error.message)}</div>` : ""}
-      ${it.accounts.map(a => `<div class="row" style="justify-content:space-between;margin-top:8px"><span class="small">${esc(a.name)}${a.mask ? " ••" + esc(a.mask) : ""}</span>
+      ${it.accounts.map(a => `<div class="row" style="justify-content:space-between;margin-top:8px"><span class="small">${esc(a.name)}${a.mask ? " ••" + esc(a.mask) : ""}${balLine(a, it)}</span>
         <select class="input" style="width:auto;min-height:38px;padding:6px 10px" data-act="plaid-map" data-id="${esc(a.id)}" aria-label="Where ${esc(a.name)} goes">${srcOpts(plaidSrc(it.institution, a))}</select></div>`).join("")}
     </div>`).join("");
   return `<div class="topbar"><h1>Accounts</h1></div>
@@ -1292,7 +1321,7 @@ function viewAccounts(){
     ${!url ? `<p class="muted" style="margin:0 0 10px">One-time setup needed: follow SETUP-PLAID.txt (it’s in your update zip), then paste your server link below.</p>` : ""}
     ${url && !signed ? `<div class="notice" style="margin-bottom:10px">Sign in with Google in Settings first. That’s how your private server knows it’s you.</div>` : ""}
     ${list || (ready && items.length === 0 && !PL.busy ? `<p class="muted" style="margin:0 0 10px">Nothing connected yet.</p>` : "")}
-    ${ready ? `<div class="row" style="margin-top:12px"><button class="btn" data-act="plaid-connect" ${PL.busy?"disabled":""}>Connect a bank</button><button class="btn ghost" data-act="plaid-refresh" ${PL.busy?"disabled":""}>Refresh list</button></div>` : ""}
+    ${ready ? `<div class="row" style="margin-top:12px"><button class="btn" data-act="plaid-connect" ${PL.busy?"disabled":""}>Connect a bank</button><button class="btn ghost" data-act="plaid-refresh" ${PL.busy?"disabled":""}>Refresh list</button></div>${PL.balNote ? `<div class="small" style="margin-top:8px">${esc(PL.balNote)}</div>` : ""}<p class="small muted" style="margin:8px 0 0">Refresh list asks each bank for a live balance. Without it, Payday shows the balance Plaid last stored, which can be hours old.</p>` : ""}
     <p class="small muted" style="margin:12px 0 0">Tip: connect from Chrome, not the installed app icon. Chase sends you to its own sign-in and back, and that round trip is more reliable in the browser.</p>
   </div>
   ${autoPanel()}
@@ -2474,6 +2503,7 @@ const HELP = [
   ["Review", "Everything you import or pull lands here first. Pick a fund (or keep Payday’s guess) and tap Confirm, or Deny. Swipe right to confirm or left to deny on your phone. Select lets you confirm or deny many at once. “Why this guess?” explains each pick. “New” marks charges from your latest pull."],
   ["Keyboard shortcuts (PC)", "In Review: arrow keys move, C confirm, D deny, E edit, U undo, P/G/B/S/I/F/Y/X pick a fund, Space selects. Anywhere: Ctrl+K opens Jump anywhere."],
   ["Undo and Change history", "After confirming or denying, tap Undo in the message. For anything older, Settings → Tools → Change history lists the last 60 days with an Undo for each."],
+  ["Account balances", "Accounts tab → Refresh list asks each bank for a live balance (a few seconds per bank). Each account shows Current and Available and says whether it was checked live or is the copy Plaid stored, which can be hours old. Needs the v53 server update. Every refresh also rewrites the LifeBud summary with a new time."],
   ["Bank pulls (Accounts)", "Pull new charges from Chase and PayPal with one tap on the Paycheck screen, or pick any paycheck on the Accounts tab. “What the pull found” lists every charge and what happened to it."],
   ["Paste from PayPal", "Import tab → Paste text instead, or Match a statement → paste. Copy a PayPal page (Ctrl+A, Ctrl+C, or Select all on a phone) and paste it. Charges go through the usual duplicate checks and land in Review. Pending rows are skipped until they post."],
   ["Importing statements", "Import tab: drop in a CSV or PDF from Chase, PayPal or the PayPal Mastercard. Import history lets you undo an import."],
@@ -3820,7 +3850,7 @@ document.addEventListener("click", async e => {
   else if (a === "do-restore") doRestore();
   else if (a === "plaid-connect") plaidConnect();
   else if (a === "plaid-relogin") plaidConnect(id);
-  else if (a === "plaid-refresh") plaidLoad();
+  else if (a === "plaid-refresh") plaidLoad(true);
   else if (a === "plaid-pull") plaidPull();
   else if (a === "pull-results") pullSheet();
   else if (a === "home-pull"){

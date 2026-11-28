@@ -21,6 +21,12 @@ function lbAccounts(){
   return Object.values(b).filter(a => a && typeof a.cur === "number").map(a => ({inst: nm(a.inst), name: a.name || "", mask: a.mask || "", type: a.type || "", subtype: a.subtype || "", current: a.cur,
     available: typeof a.avail === "number" ? a.avail : null, limit: typeof a.limit === "number" ? a.limit : null}));
 }
+// When the bank balances in this summary were checked, and whether they came live from the bank.
+function lbBalMeta(){
+  const b = Object.values((typeof plan === "function" && plan().balances) || {}).filter(a => a && typeof a.cur === "number");
+  const ts = Math.max(0, ...b.map(a => a.ts || 0));
+  return {at: ts || null, live: b.some(a => a.live)};
+}
 function lbSummary(){
   const list = periodList(); if (!list.length) return null;
   const p = list[list.length - 1], c = calc(p), end = periodEnd(p), today = todayIso();
@@ -51,15 +57,17 @@ function lbSummary(){
     milestones: recent,
     subs: {upcoming, changes, count: subs.length, yearly: r2(subs.reduce((a, s) => a + s.yearly, 0))},
     budgets, bills, topCats, daily, dailyFrom: from > list[0] ? from : list[0],
-    accounts: lbAccounts()
+    accounts: lbAccounts(), balances: lbBalMeta()
   };
 }
-async function lbPublish(force){
+// force = always write (a new "at" even if nothing changed). opts.skipBalances = the caller just refreshed the balances itself.
+async function lbPublish(force, opts){
+  opts = opts || {};
   if (typeof DEMO !== "undefined" && DEMO) return;
   if (!store.cloud || !FB.db || !S.ready){ LB.diag = "Not sent: sign in to sync first (Settings > Sync)."; return; }
   let note = "";
   if (!plaidUrl()) note = "No Payday server link is saved, so there are no live balances (Accounts tab > Your server link).";
-  else if (FB.user && typeof plaidCall === "function" && (force || Date.now() - LB.balAt > 30 * 60 * 1000)){
+  else if (!opts.skipBalances && FB.user && typeof plaidCall === "function" && (force || Date.now() - LB.balAt > 30 * 60 * 1000)){
     LB.balAt = Date.now();
     try{
       const j = await plaidCall("items");

@@ -114,3 +114,25 @@ for example before closing out a paycheck. When the posted copy arrives later, P
 the one you sent (same amount, within 4 days). Card payments and reloads show "nothing to do", because Payday leaves
 them out anyway. The close-out checklist now lists charges still pending from your last pull.
 Charges you add by hand with + are also recognized when the posted copy arrives. No server update is needed.
+
+LIVE BALANCES (version 53)
+Accounts tab > "Refresh list" now asks each bank for a live balance (Plaid /accounts/balance/get). Before, it only
+re-read the balance Plaid had stored, which can be hours old. Each account shows Current and Available and says whether
+it was "checked live" or "stored by Plaid". Net worth shows the same, with an "Update from your banks now" link.
+Every balance refresh also rewrites the LifeBud summary (users/<you>/summary/lifebud) with a new "at" time, even if no
+number changed. The summary keeps its shape (v: 1, period.nextPayday, ...) and gains one field: balances {at, live}.
+
+TO TURN IT ON you must update your server, because live balances are a new server action:
+  1. Google Cloud > Cloud Run functions > payday-server > Edit source.
+  2. Replace index.js with server/index.js from this zip. (package.json and summary.js are unchanged.)
+  3. Deploy and wait for the green check. No new variables are needed.
+Until you do, "Refresh list" still works but says your server is an older version and shows the stored balances.
+OPTIONAL: add the variable LIVE_BALANCES=1 to the function so the scheduled run (Part D) also asks your banks for live
+balances every few hours, so LifeBud stays accurate while Payday is closed. Leave it off to contact your banks only
+when you press Refresh list or "Update summary now".
+COST: Plaid's Trial plan includes the Balance product, and calls on your existing connections aren't capped, so this
+costs nothing on the Trial plan. If you ever upgrade to a paid Plaid plan, each live check becomes a billable request.
+CHECK IT WORKED: (1) note a balance in Payday, press Refresh list; the account should say "checked live" with a time.
+(2) In LifeBud tap "Read Payday now"; it should say it updated, with an "as of" time a moment ago.
+Some banks can't give a live balance; those fall back to the stored one and the Accounts tab says so.
+Tests: node tests/run-tests.js (app) and node tests/run-server-tests.js (server, with a fake Plaid).

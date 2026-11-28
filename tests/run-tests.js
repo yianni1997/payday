@@ -23,7 +23,7 @@ const ctx = {
 ctx.window = ctx; ctx.self = ctx; ctx.globalThis = ctx;
 vm.createContext(ctx);
 vm.runInContext(code + `
-;globalThis.__api = {PL, pendingForPaycheck, pullForce, pendingAuto, closeoutInfo, parseActivityText, guessPasteSrc, addImport, applyDocs, lbSummary, lbSummary, lbCode, lbAccounts, S, calc, periodList, todayIso, addDays, r2, parseQuery, billDates, billPaid, safeInfo, debtSim, sinkShare, whatIf, noSpendInfo, biggestChange, netWorth, gasStats, icsText, plan, addMonthsIso, paychecksUntil, watchArrived, parseStub, cardCycle, dupGroups, unusualCharges, ruleReach, moneyInMatches, recapData, taxData, roundUps, norm, sureFund, checkinData, checkinDue, forecastInfo, upcomingPaychecks, parseBankText, debtBal, challengeInfo, suggestedLimits, tagSpent, weekSpent, monthlyNeed};`, ctx, { filename: "app.js+plan.js" });
+;globalThis.__api = {FB, store, plaidLoad, lbPublish, lbBalMeta, cacheBalances, PL, pendingForPaycheck, pullForce, pendingAuto, closeoutInfo, parseActivityText, guessPasteSrc, addImport, applyDocs, lbSummary, lbSummary, lbCode, lbAccounts, S, calc, periodList, todayIso, addDays, r2, parseQuery, billDates, billPaid, safeInfo, debtSim, sinkShare, whatIf, noSpendInfo, biggestChange, netWorth, gasStats, icsText, plan, addMonthsIso, paychecksUntil, watchArrived, parseStub, cardCycle, dupGroups, unusualCharges, ruleReach, moneyInMatches, recapData, taxData, roundUps, norm, sureFund, checkinData, checkinDue, forecastInfo, upcomingPaychecks, parseBankText, debtBal, challengeInfo, suggestedLimits, tagSpent, weekSpent, monthlyNeed};`, ctx, { filename: "app.js+plan.js" });
 const A = ctx.__api;
 
 let pass = 0, fail = 0;
@@ -440,5 +440,46 @@ Y-day
   A.addImport({id: "p3", src: "chase_amazon", flip: false, range: ["2026-11-13", "2026-11-26"], items: [{date: "2026-11-25", desc: "SHEETZ", flow: -40.12}]});
   eq("a different amount still shows up in Review", A.S.inbox.items.filter(i => i.status === "pending").map(i => i.desc), ["SHEETZ"]);
 }
+
+
+// ---------- live balances, and LifeBud's summary rewritten on every refresh ----------
+(async () => {
+  try{
+    reset("2026-11-28");
+    const S = A.S; S.ready = true; S.view = "settings"; S.settings.plaidUrl = "https://x.run.app";
+    S.periods["2026-11-13"] = {kind: "period", date: "2026-11-13", amount: 1700, txns: []};
+    const writes = [], calls = []; let mode = "live";
+    A.store.cloud = {uid: "u1", ref: {doc: () => ({set: async () => {}, delete: async () => {}})}};
+    A.FB.db = {collection: () => ({doc: () => ({collection: () => ({doc: () => ({set: async v => { writes.push(v); }})})})})};
+    A.FB.user = {getIdToken: async () => "t"};
+    const acct = (cur, av) => ({id: "a1", name: "Checking", mask: "1", type: "depository", subtype: "checking", current: cur, available: av});
+    ctx.plaidCall = async action => { calls.push(action);
+      if (action === "balances"){ if (mode === "old") throw new Error("Unknown request."); return {items: [{itemId: "i1", institution: "Chase", live: true, accounts: [acct(1200.5, 1100.25)]}]}; }
+      return {items: [{itemId: "i1", institution: "Chase", accounts: [mode === "same" ? acct(1200.5, 1100.25) : acct(900, 900)]}]}; };
+
+    await A.plaidLoad(true);
+    const b1 = A.plan().balances.a1;
+    eq("live refresh: asks the server for live balances", calls, ["balances"]);
+    eq("live refresh: stores the live numbers, marked live, with a time", [b1.cur, b1.avail, b1.live, typeof b1.ts], [1200.5, 1100.25, true, "number"]);
+    const s1 = JSON.parse(writes[0].json);
+    eq("live refresh: LifeBud summary written once, with the live balance and the same shape", [writes.length, s1.accounts[0].current, s1.v, !!s1.period.nextPayday, typeof writes[0].at], [1, 1200.5, 1, true, "number"]);
+    eq("live refresh: summary says the balances are live and when", [s1.balances.live, typeof s1.balances.at], [true, "number"]);
+
+    await A.plaidLoad(true);
+    eq("same numbers again: LifeBud summary is still rewritten with a new time", writes.length, 2);
+
+    mode = "same"; await A.plaidLoad();
+    eq("a stored-balance load with the same numbers keeps the live stamp", [A.plan().balances.a1.live, calls[calls.length - 1]], [true, "items"]);
+    eq("a stored-balance load also rewrites the summary", writes.length, 3);
+
+    mode = "stale"; await A.plaidLoad();
+    eq("a stored-balance load with different numbers replaces them and is not marked live", [A.plan().balances.a1.cur, A.plan().balances.a1.live], [900, false]);
+
+    mode = "old"; await A.plaidLoad(true);
+    eq("older server: falls back to the stored balance", [calls[calls.length - 2], calls[calls.length - 1]], ["balances", "items"]);
+    eq("older server: says the server needs the update", /older version/.test(A.PL.balNote), true);
+    eq("older server: summary still rewritten", writes.length, 5);
+  }catch(e){ fail++; console.log("✗ live balances test crashed: " + (e && e.stack || e)); }
+})();
 
 setTimeout(() => { console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0); }, 50);

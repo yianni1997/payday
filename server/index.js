@@ -11,6 +11,8 @@ const ORIGIN = (process.env.ALLOWED_ORIGIN || '').replace(/\/$/, '');
 const EMAIL = (process.env.ALLOWED_EMAIL || '').toLowerCase();
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const CRON_SECRET = process.env.CRON_SECRET || '';
+// Optional (v53): set LIVE_BALANCES=1 so the scheduled run also asks your banks for live balances.
+const LIVE_CRON = process.env.LIVE_BALANCES === '1';
 const webpush = require('web-push');
 
 // ---------- rate limits (per server instance) and failed sign-in logging ----------
@@ -104,7 +106,21 @@ async function pageCode(base){
   Object.assign(codeCache, { base, at: Date.now(), code: parts.join('\n;\n') });
   return codeCache.code;
 }
-async function freshItems(uid){
+// Real-time balances (Plaid /accounts/balance/get, included in Plaid's Trial plan). If a bank can't give a live balance,
+// that bank falls back to the balance Plaid has stored, and is marked live:false so the app can say so.
+async function liveItems(uid){
+  const snap = await db.collection('plaidItems').where('uid', '==', uid).get();
+  return Promise.all(snap.docs.map(async d => {
+    const it = d.data(), base = { itemId: it.itemId, institution: it.institution };
+    try { const a = await plaid('/accounts/balance/get', { access_token: it.accessToken }); return { ...base, accounts: a.accounts.map(acct), error: null, live: true }; }
+    catch (e) {
+      try { const a = await plaid('/accounts/get', { access_token: it.accessToken }); return { ...base, accounts: a.accounts.map(acct), error: null, live: false, liveError: e.message }; }
+      catch (e2) { return { ...base, accounts: [], error: { code: e2.code, message: e2.message }, live: false }; }
+    }
+  }));
+}
+async function freshItems(uid, live){
+  if (live) return liveItems(uid);
   const snap = await db.collection('plaidItems').where('uid', '==', uid).get();
   return Promise.all(snap.docs.map(async d => {
     const it = d.data();
@@ -112,7 +128,7 @@ async function freshItems(uid){
     catch (e) { return { itemId: it.itemId, institution: it.institution, accounts: [], error: { code: e.code, message: e.message } }; }
   }));
 }
-async function publishSummary(uid){
+async function publishSummary(uid, live){
   const userRef = db.collection('users').doc(uid), sumRef = userRef.collection('summary').doc('lifebud');
   const prev = (await sumRef.get()).data();
   // The page's address: from the last summary the page sent, or PAYDAY_URL, or your allowed site.
@@ -124,7 +140,7 @@ async function publishSummary(uid){
   const snap = await userRef.collection('docs').get(), docs = {};
   snap.docs.forEach(d => { docs[d.id] = d.data(); });
   if (!Object.keys(docs).length) return false;
-  const s = buildSummary(await pageCode(base), docs, { url: base, items: await freshItems(uid) });
+  const s = buildSummary(await pageCode(base), docs, { url: base, items: await freshItems(uid, live) });
   if (!s) return false;
   s.from = 'server';
   await sumRef.set({ json: JSON.stringify(s), at: Date.now(), v: 1 });
@@ -133,7 +149,7 @@ async function publishSummary(uid){
 async function publishAll(){
   const uids = new Set((await db.collection('plaidItems').get()).docs.map(d => d.data().uid));
   let n = 0;
-  for (const uid of uids){ try { if (await publishSummary(uid)) n++; } catch (e) { console.warn('summary failed', e.message); } }
+  for (const uid of uids){ try { if (await publishSummary(uid, LIVE_CRON)) n++; } catch (e) { console.warn('summary failed', e.message); } }
   return n;
 }
 
@@ -222,7 +238,7 @@ functions.http('payday', async (req, res) => {
       const token = await admin.auth().createCustomToken('lifebud-' + uid, { lb: uid });
       return res.json({ token });
     }
-    if (action === 'summary_now') return res.json({ ok: await publishSummary(uid) });
+    if (action === 'summary_now') return res.json({ ok: await publishSummary(uid, true) });
     if (action === 'vapid') return res.json({ key: (await vapid()).publicKey });
     if (action === 'subscribe') {
       const sub = p.sub || {};
@@ -254,6 +270,12 @@ functions.http('payday', async (req, res) => {
         uid, itemId: ex.item_id, accessToken: ex.access_token, institution: name, createdAt: Date.now(),
       });
       return res.json({ itemId: ex.item_id, institution: name });
+    }
+
+    // v53: live balances. Slower than 'items' (it asks each bank), so it's limited to a few per minute.
+    if (action === 'balances') {
+      if (limited('bal:' + uid, 8)) return res.status(429).json({ error: 'Too many balance checks. Wait a minute.' });
+      return res.json({ items: await liveItems(uid) });
     }
 
     if (action === 'items') {
