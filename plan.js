@@ -147,9 +147,13 @@ function cacheBalances(){
   if (changed){ plan().balances = b; savePlan(); }
 }
 const isOwed = a => a.type === "credit" || a.type === "loan";
+// The balance Payday counts for an account. Bank accounts: Available (posted balance plus pending deposits, minus pending charges),
+// which is what you actually have right now. Turn on "posted balance" in Net worth to use Current instead. Cards and loans: what you owe.
+function acctBasis(a){ return isOwed(a) ? "owed" : a.type === "depository" && !plan().opts.nwPosted && typeof a.avail === "number" ? "available" : "current"; }
+function acctValue(a){ return acctBasis(a) === "available" ? a.avail : a.cur; }
 function netWorth(){
   const P = plan(), rows = [];
-  for (const [id, a] of Object.entries(P.balances || {})){ if (typeof a.cur !== "number") continue; rows.push({name: a.name + (a.mask ? " ••" + a.mask : ""), v: isOwed(a) ? -a.cur : a.cur, from: "bank", id}); }
+  for (const [id, a] of Object.entries(P.balances || {})){ if (typeof a.cur !== "number") continue; rows.push({name: a.name + (a.mask ? " ••" + a.mask : ""), v: isOwed(a) ? -a.cur : acctValue(a), from: "bank", id}); }
   for (const a of P.assets) rows.push({name: a.name, v: a.kind === "owe" ? -(+a.value || 0) : +a.value || 0, from: "manual", id: a.id});
   for (const d of P.debts) if (d.inNW !== false) rows.push({name: d.name, v: -debtBal(d), from: "debt", id: d.id});
   if (P.opts.nwSavings) rows.push({name: "Savings (from Savings goals)", v: savingsPool(), from: "savings", id: "sav"});
@@ -520,6 +524,8 @@ function viewNetWorth(){
     <div class="panel"><div class="row" style="justify-content:space-between"><h2>What’s counted</h2><button class="btn sm" data-act="pl-add" data-kind="assets">Add</button></div>
       ${N.rows.length ? `<div style="margin-top:8px">${N.rows.sort((a, b) => b.v - a.v).map(row).join("")}</div>` : emptyLine("Add what you own (car, retirement, cash) and what you owe. Connected bank balances are added automatically.")}
       <p class="small muted" style="margin:10px 0 0">${Object.keys(P.balances || {}).length ? `Bank balances ${bankWhen}.${refreshBtn}` : plaidUrl() ? "Open the Accounts tab to add your bank balances. Your server needs the v42 update (see SETUP-PLAID.txt)." : "Connect banks on the Accounts tab to add balances automatically."} </p>
+      <p class="small muted" style="margin:10px 0 0">Bank accounts count their <b style="color:var(--ink)">Available</b> balance: the posted balance plus pending deposits, minus pending charges. That’s what you actually have right now.</p>
+      <label class="row" style="gap:10px;flex-wrap:nowrap;margin-top:10px;cursor:pointer"><input type="checkbox" data-act="nw-posted" style="width:20px;height:20px" ${P.opts.nwPosted ? "checked" : ""}><span class="small">Count the posted (Current) balance for bank accounts instead. It leaves out pending deposits until they post.</span></label>
       <label class="row" style="gap:10px;flex-wrap:nowrap;margin-top:10px;cursor:pointer"><input type="checkbox" data-act="nw-sav" style="width:20px;height:20px" ${P.opts.nwSavings ? "checked" : ""}><span class="small">Count my savings balance from Savings goals (${money0(savingsPool())}). Leave off if a bank or item above already includes it.</span></label></div>`;
 }
 function viewGas(){
@@ -1416,6 +1422,7 @@ document.addEventListener("input", e => {
 });
 document.addEventListener("change", e => {
   if (e.target.id === "q" && e.target.value.trim()) addRecent(e.target.value);
+  if (e.target.dataset && e.target.dataset.act === "nw-posted"){ plan().opts.nwPosted = e.target.checked; savePlan(); render(); }
   if (e.target.dataset && e.target.dataset.act === "nw-sav"){ plan().opts.nwSavings = e.target.checked; savePlan(); render(); }
 });
 document.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.id === "q" && e.target.value.trim()) addRecent(e.target.value); });

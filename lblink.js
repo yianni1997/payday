@@ -19,7 +19,9 @@ function lbAccounts(){
   const b = (typeof plan === "function" && plan().balances) || {};
   const nm = x => typeof x === "string" ? x : ((x && x.name) || "");
   return Object.values(b).filter(a => a && typeof a.cur === "number").map(a => ({inst: nm(a.inst), name: a.name || "", mask: a.mask || "", type: a.type || "", subtype: a.subtype || "", current: a.cur,
-    available: typeof a.avail === "number" ? a.avail : null, limit: typeof a.limit === "number" ? a.limit : null}));
+    available: typeof a.avail === "number" ? a.avail : null, limit: typeof a.limit === "number" ? a.limit : null,
+    // v54: the number Payday itself counts for this account, and which kind it is ("available" for bank accounts, "owed" for cards and loans).
+    balance: typeof acctValue === "function" ? acctValue(a) : a.cur, basis: typeof acctBasis === "function" ? acctBasis(a) : "current"}));
 }
 // When the bank balances in this summary were checked, and whether they came live from the bank.
 function lbBalMeta(){

@@ -39,8 +39,9 @@ const SOURCES = {
 };
 /* ---------- version ---------- */
 // Bump APP_VERSION (and the cache name in sw.js to match) with every update, and add a line to CHANGES.
-const APP_VERSION = 53, APP_DATE = "2026-11-28";
+const APP_VERSION = 54, APP_DATE = "2026-11-28";
 const CHANGES = [
+  [54, "2026-11-28", "Bank accounts now count their Available balance (includes pending deposits) in Net worth, with a switch for the posted balance. The Accounts tab no longer says “stored” right after a live check, and explains Current vs Available. LifeBud’s summary says which balance Payday counts."],
   [53, "2026-11-28", "Refresh list now checks your banks for live balances, shows each account’s balance and how fresh it is, and rewrites LifeBud’s summary every time balances refresh. Live balances need the v53 server update."],
   [52, "2026-11-26", "Send a pending charge to Review early (the posted copy is recognized later), and the close-out checklist now lists charges still pending at the bank."],
   [51, "2026-11-13", "Paste from PayPal: copy a PayPal activity page (or your card’s page or statement) and paste it on the Import tab or in Match a statement. The statement check also shows what it saw when it finds nothing."],
@@ -1291,8 +1292,8 @@ function balLine(a, it){
   if (typeof a.current !== "number" && typeof a.available !== "number") return `<span class="muted" style="display:block;font-size:12px">No balance from the bank yet</span>`;
   const owed = a.type === "credit" || a.type === "loan";
   const nums = owed ? `Owed ${m(a.current)}${typeof a.limit === "number" ? " of " + money(a.limit) + " limit" : ""}` : `Current ${m(a.current)}${typeof a.available === "number" ? " • Available " + m(a.available) : ""}`;
-  const ts = ((typeof plan === "function" && plan().balances) || {})[a.id];
-  return `<span class="muted" style="display:block;font-size:12px">${nums} • ${it.live ? "checked live" + (ts && ts.ts ? " " + balTime(ts.ts) : "") : "stored by Plaid, may be hours old"}</span>`;
+  const c = ((typeof plan === "function" && plan().balances) || {})[a.id], live = (c && c.live) || it.live === true;
+  return `<span class="muted" style="display:block;font-size:12px">${nums} • ${live ? "checked live" + (c && c.ts ? " " + balTime(c.ts) : "") : "stored by Plaid, may be hours old"}</span>`;
 }
 function viewAccounts(){
   const url = plaidUrl(), signed = !!FB.user, ready = url && signed, items = PL.items || [];
@@ -1321,7 +1322,7 @@ function viewAccounts(){
     ${!url ? `<p class="muted" style="margin:0 0 10px">One-time setup needed: follow SETUP-PLAID.txt (it’s in your update zip), then paste your server link below.</p>` : ""}
     ${url && !signed ? `<div class="notice" style="margin-bottom:10px">Sign in with Google in Settings first. That’s how your private server knows it’s you.</div>` : ""}
     ${list || (ready && items.length === 0 && !PL.busy ? `<p class="muted" style="margin:0 0 10px">Nothing connected yet.</p>` : "")}
-    ${ready ? `<div class="row" style="margin-top:12px"><button class="btn" data-act="plaid-connect" ${PL.busy?"disabled":""}>Connect a bank</button><button class="btn ghost" data-act="plaid-refresh" ${PL.busy?"disabled":""}>Refresh list</button></div>${PL.balNote ? `<div class="small" style="margin-top:8px">${esc(PL.balNote)}</div>` : ""}<p class="small muted" style="margin:8px 0 0">Refresh list asks each bank for a live balance. Without it, Payday shows the balance Plaid last stored, which can be hours old.</p>` : ""}
+    ${ready ? `<div class="row" style="margin-top:12px"><button class="btn" data-act="plaid-connect" ${PL.busy?"disabled":""}>Connect a bank</button><button class="btn ghost" data-act="plaid-refresh" ${PL.busy?"disabled":""}>Refresh list</button></div>${PL.balNote ? `<div class="small" style="margin-top:8px">${esc(PL.balNote)}</div>` : ""}<p class="small muted" style="margin:8px 0 0">Refresh list asks each bank for a live balance. Without it, Payday shows the balance Plaid last stored, which can be hours old.</p><p class="small muted" style="margin:8px 0 0"><b>Current</b> is only what has posted. <b>Available</b> also counts pending deposits and charges, which is usually what you actually have. Payday counts Available for bank accounts.</p>` : ""}
     <p class="small muted" style="margin:12px 0 0">Tip: connect from Chrome, not the installed app icon. Chase sends you to its own sign-in and back, and that round trip is more reliable in the browser.</p>
   </div>
   ${autoPanel()}

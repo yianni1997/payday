@@ -136,3 +136,13 @@ CHECK IT WORKED: (1) note a balance in Payday, press Refresh list; the account s
 (2) In LifeBud tap "Read Payday now"; it should say it updated, with an "as of" time a moment ago.
 Some banks can't give a live balance; those fall back to the stored one and the Accounts tab says so.
 Tests: node tests/run-tests.js (app) and node tests/run-server-tests.js (server, with a fake Plaid).
+
+AVAILABLE VS CURRENT (version 54)
+Banks report two balances. CURRENT is only what has posted. AVAILABLE also counts pending deposits (like a paycheck that
+hasn't posted yet) and pending charges, which is what you actually have right now. Payday now counts Available for bank
+accounts in Net worth (cards and loans still count what you owe). Net worth has a switch to count the posted (Current)
+balance instead. The Accounts tab shows both numbers for every account and says "checked live <time>" based on the last
+check, even if the list is reloaded afterwards (for example after a pull).
+LifeBud summary: each account in summary.accounts keeps current and available, and now also has balance (the number Payday
+counts) and basis ("available", "current", or "owed" for cards and loans). LifeBud can use balance and basis directly.
+No server update is needed for this version (the server is the same as v53).

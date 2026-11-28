@@ -23,7 +23,7 @@ const ctx = {
 ctx.window = ctx; ctx.self = ctx; ctx.globalThis = ctx;
 vm.createContext(ctx);
 vm.runInContext(code + `
-;globalThis.__api = {FB, store, plaidLoad, lbPublish, lbBalMeta, cacheBalances, PL, pendingForPaycheck, pullForce, pendingAuto, closeoutInfo, parseActivityText, guessPasteSrc, addImport, applyDocs, lbSummary, lbSummary, lbCode, lbAccounts, S, calc, periodList, todayIso, addDays, r2, parseQuery, billDates, billPaid, safeInfo, debtSim, sinkShare, whatIf, noSpendInfo, biggestChange, netWorth, gasStats, icsText, plan, addMonthsIso, paychecksUntil, watchArrived, parseStub, cardCycle, dupGroups, unusualCharges, ruleReach, moneyInMatches, recapData, taxData, roundUps, norm, sureFund, checkinData, checkinDue, forecastInfo, upcomingPaychecks, parseBankText, debtBal, challengeInfo, suggestedLimits, tagSpent, weekSpent, monthlyNeed};`, ctx, { filename: "app.js+plan.js" });
+;globalThis.__api = {balLine, acctValue, acctBasis, FB, store, plaidLoad, lbPublish, lbBalMeta, cacheBalances, PL, pendingForPaycheck, pullForce, pendingAuto, closeoutInfo, parseActivityText, guessPasteSrc, addImport, applyDocs, lbSummary, lbSummary, lbCode, lbAccounts, S, calc, periodList, todayIso, addDays, r2, parseQuery, billDates, billPaid, safeInfo, debtSim, sinkShare, whatIf, noSpendInfo, biggestChange, netWorth, gasStats, icsText, plan, addMonthsIso, paychecksUntil, watchArrived, parseStub, cardCycle, dupGroups, unusualCharges, ruleReach, moneyInMatches, recapData, taxData, roundUps, norm, sureFund, checkinData, checkinDue, forecastInfo, upcomingPaychecks, parseBankText, debtBal, challengeInfo, suggestedLimits, tagSpent, weekSpent, monthlyNeed};`, ctx, { filename: "app.js+plan.js" });
 const A = ctx.__api;
 
 let pass = 0, fail = 0;
@@ -443,7 +443,7 @@ Y-day
 
 
 // ---------- live balances, and LifeBud's summary rewritten on every refresh ----------
-(async () => {
+const liveTest = (async () => {
   try{
     reset("2026-11-28");
     const S = A.S; S.ready = true; S.view = "settings"; S.settings.plaidUrl = "https://x.run.app";
@@ -481,5 +481,31 @@ Y-day
     eq("older server: summary still rewritten", writes.length, 5);
   }catch(e){ fail++; console.log("✗ live balances test crashed: " + (e && e.stack || e)); }
 })();
+
+
+// ---------- Available vs Current: bank accounts count what you actually have ----------
+// (runs after the async live-balance test above, because both use the shared test state)
+liveTest.then(() => {
+  reset("2026-11-28");
+  const P = A.plan();
+  P.balances = {
+    c1: {name: "CHASE COLLEGE", mask: "1582", inst: "Chase", type: "depository", subtype: "checking", cur: 192.47, avail: 1436.47, limit: null, at: "2026-11-28", ts: 1, live: true},
+    k1: {name: "CREDIT CARD", mask: "7440", inst: "Chase", type: "credit", subtype: "credit card", cur: 12.56, avail: null, limit: 4000, at: "2026-11-28", ts: 1, live: false},
+    s1: {name: "NO AVAILABLE", mask: "9", inst: "X", type: "depository", subtype: "savings", cur: 300, avail: null, limit: null, at: "2026-11-28"}};
+  const bank = () => A.netWorth().rows.filter(r => r.from === "bank").map(r => r.v);
+  eq("net worth: a checking account counts Available (the pending deposit is included), a card counts what's owed", bank(), [1436.47, -12.56, 300]);
+  P.opts.nwPosted = true;
+  eq("net worth: the switch counts the posted (Current) balance instead", bank(), [192.47, -12.56, 300]);
+  P.opts.nwPosted = false;
+  eq("which balance is counted, by account kind", [A.acctBasis(P.balances.c1), A.acctBasis(P.balances.k1), A.acctBasis(P.balances.s1)], ["available", "owed", "current"]);
+  const acc = A.lbAccounts();
+  eq("LifeBud summary: says which balance Payday counts", acc.map(x => [x.balance, x.basis]), [[1436.47, "available"], [12.56, "owed"], [300, "current"]]);
+  eq("LifeBud summary: still carries both current and available", [acc[0].current, acc[0].available], [192.47, 1436.47]);
+  // the label comes from what was last checked, not from whichever list loaded last
+  const line = A.balLine({id: "c1", name: "CHASE COLLEGE", type: "depository", current: 192.47, available: 1436.47}, {});
+  eq("accounts line: shows both numbers and still says checked live after a later stored load", [/Current \$192\.47/.test(line), /Available \$1,436\.47/.test(line), /checked live/.test(line)], [true, true, true]);
+  const line2 = A.balLine({id: "s1", name: "NO AVAILABLE", type: "depository", current: 300, available: null}, {});
+  eq("accounts line: an account never checked live says it's stored", /stored by Plaid/.test(line2), true);
+});
 
 setTimeout(() => { console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0); }, 50);
