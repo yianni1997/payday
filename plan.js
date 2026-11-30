@@ -32,7 +32,7 @@ function billDates(b, from, to){
   for (let i = 0; i < 800; i++){ const d = nthDate(b, i); if (!d || d > to) break; if (d >= from) out.push(d); }
   return out;
 }
-function nextPayday(){ const l = periodList(); return l.length ? addDays(l[l.length - 1], 14) : null; }
+function nextPayday(){ const l = periodList(); return l.length ? addDays(cycleDate(l[l.length - 1]), 14) : null; }
 const daysBetween = (a, b) => Math.round((toD(b) - toD(a)) / 864e5);
 const dueWords = d => { const n = daysBetween(todayIso(), d); return n < 0 ? `${-n} day${n === -1 ? "" : "s"} late` : n === 0 ? "today" : n === 1 ? "tomorrow" : `in ${n} days`; };
 
@@ -1232,12 +1232,12 @@ function upcomingPaychecks(n){
   const pay = +S.periods[l[l.length - 1]].amount || 0, out = [];
   let start = l[l.length - 1];
   for (let i = 0; i < n; i++){
-    const end = addDays(start, 13), bills = upcomingBills(end, start).filter(x => !x.paid || i > 0);
+    const end = i === 0 ? periodEnd(start) : addDays(start, 13), bills = upcomingBills(end, start).filter(x => !x.paid || i > 0);
     const sinks = plan().sinks.reduce((a, s) => a + (i === 0 ? sinkShare(s, start) : (s.due && s.due >= start ? Math.max(0, (+s.amount || 0) - (+s.saved || 0)) / paychecksUntil(s.due) : 0)), 0);
     const personal = r2(i === 0 ? calc(start).personalLeft + calc(start).personalSpent : pay * S.settings.personalPct);
     const fromPersonal = r2(bills.filter(x => (x.b.fund || "personal") === "personal").reduce((a, x) => a + (+x.b.amount || 0), 0));
     out.push({start, end, bills, all: r2(bills.reduce((a, x) => a + (+x.b.amount || 0), 0)), fromPersonal, sinks: r2(sinks), personal, free: r2(personal - fromPersonal - sinks), cur: i === 0});
-    start = addDays(start, 14);
+    start = addDays(i === 0 ? cycleDate(start) : start, 14);
   }
   return out;
 }

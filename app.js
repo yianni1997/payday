@@ -39,8 +39,9 @@ const SOURCES = {
 };
 /* ---------- version ---------- */
 // Bump APP_VERSION (and the cache name in sw.js to match) with every update, and add a line to CHANGES.
-const APP_VERSION = 54, APP_DATE = "2026-11-28";
+const APP_VERSION = 55, APP_DATE = "2026-11-30";
 const CHANGES = [
+  [55, "2026-11-30", "A paycheck that lands a day or two early or late no longer breaks the schedule: it starts the day the money arrives and your every-other-week payday carries on. A deposit within 6 days of a paycheck you already have is matched to it instead of starting a second one, and a new banner offers to combine two paychecks that are really one."],
   [54, "2026-11-28", "Bank accounts now count their Available balance (includes pending deposits) in Net worth, with a switch for the posted balance. The Accounts tab no longer says “stored” right after a live check, and explains Current vs Available. LifeBud’s summary says which balance Payday counts."],
   [53, "2026-11-28", "Refresh list now checks your banks for live balances, shows each account’s balance and how fresh it is, and rewrites LifeBud’s summary every time balances refresh. Live balances need the v53 server update."],
   [52, "2026-11-26", "Send a pending charge to Review early (the posted copy is recognized later), and the close-out checklist now lists charges still pending at the bank."],
@@ -196,7 +197,40 @@ function periodFor(date){
 }
 function periodEnd(p){
   const list = periodList(), i = list.indexOf(p);
-  return i >= 0 && i < list.length-1 ? addDays(list[i+1], -1) : addDays(p, 13);
+  return i >= 0 && i < list.length-1 ? addDays(list[i+1], -1) : addDays(cycleDate(p), 13);
+}
+// Paychecks come every other week, but one can land a day or two off (a holiday, bank timing). A paycheck starts the day the
+// money arrives; `usual` remembers the usual payday so the every-other-week schedule carries on from there.
+function cycleDate(p){ return (S.periods[p] && S.periods[p].usual) || p; }
+const dayGap = (a, b) => Math.round((toD(b) - toD(a)) / 864e5);
+// An existing paycheck that starts within 6 days of this date. Real paychecks are 14 days apart, so this is the same paycheck.
+function nearPaycheck(date){ return periodList().find(q => q !== date && Math.abs(dayGap(q, date)) <= 6) || null; }
+// If this new paycheck is a few days early or late, the usual payday it stands in for.
+function usualFor(date){
+  const l = periodList(); if (!l.length) return null;
+  const last = l[l.length - 1]; if (date <= last) return null;
+  const exp = addDays(cycleDate(last), 14), d = dayGap(date, exp);
+  return d !== 0 && Math.abs(d) <= 4 ? exp : null;
+}
+// Two paychecks that start within 6 days of each other: nearly always one paycheck entered twice.
+function dupPaychecks(){ const l = periodList(); for (let i = 1; i < l.length; i++) if (dayGap(l[i-1], l[i]) <= 6) return [l[i-1], l[i]]; return null; }
+// Combine two paychecks that are really one. The result starts the day the money arrived (the earlier date) and keeps the later
+// date as the usual payday. amountFrom: "early" or "late" decides which entered amount is kept.
+function combinePaychecks(early, late, amountFrom){
+  const a = S.periods[early], b = S.periods[late]; if (!a || !b) return null;
+  const snap = snapUndo();
+  a.txns = [...(a.txns || []), ...(b.txns || [])];
+  a.amount = r2(amountFrom === "late" ? b.amount : a.amount);
+  if (!a.usual) a.usual = late;
+  if (!a.note && b.note) a.note = b.note;
+  if (a.carryIn === undefined && b.carryIn !== undefined) a.carryIn = b.carryIn;
+  if (b.closed && !a.closed) a.closed = b.closed;
+  delete S.periods[late];
+  S.pIdx = null; render();
+  const hid = logHist({kind: "note", text: `Combined the ${short(early)} and ${short(late)} paychecks into one`});
+  savePeriod(early); store.remove("p-" + late);
+  toastUndo(`Combined into one paycheck starting ${short(early)}.`, snap, hid);
+  return early;
 }
 // Overspending on Personal carries into the next paycheck (what the spreadsheet called "overdraft").
 // A period can pin its own carryIn; otherwise it is worked out from the paycheck before it.
@@ -638,13 +672,14 @@ function viewHome(){
   const avail = r2(c.personalBudget + c.rolledIn);
   const pct = avail > 0 ? Math.min(100, Math.max(0, (c.personalSpent + c.owedIn) / avail * 100)) : 0;
   const nPend = pending().length;
-  const nextPay = addDays(list[list.length-1], 14);
+  const nextPay = addDays(cycleDate(list[list.length-1]), 14);
   const tot = Math.max(1, c.personalBudget + c.savings + c.gasBudget + c.debtBudget);
   const seg = (v, col, t) => `<span style="flex:${Math.max(v,0)/tot};background:${col}" title="${t}"></span>`;
 
   const banners = [];
   { const L = latest ? savingsLedger(p) : null;
     if (L && L.left > 0.004) banners.push(`<button class="banner" data-act="save-moved" style="border-color:var(--savings)"><span class="dot" style="background:var(--savings)"></span><span><b>Move ${money(L.left)} to savings</b><span class="small muted">${L.before > 0.004 ? `${money(L.before)} left over from before + ` : ""}${money(r2(L.owed - L.moved))} from this paycheck. Tap when it’s moved.</span></span><span class="go">I moved it</span></button>`); }
+  { const dp = dupPaychecks(); if (dp){ const g = dayGap(dp[0], dp[1]); banners.unshift(`<button class="banner" data-act="dup-open" style="border-color:var(--debt)"><span class="dot" style="background:var(--debt)"></span><span><b>Two paychecks ${g} day${g===1?"":"s"} apart: ${esc(short(dp[0]))} and ${esc(short(dp[1]))}</b><span class="small muted">Probably one paycheck counted twice. Tap to combine them.</span></span><span class="go">Fix</span></button>`); } }
   { const due = closeoutDue()[0]; if (due) banners.push(`<button class="banner" data-act="co-open" data-p="${due}"><span class="dot" style="background:var(--ink)"></span><span><b>Close out the ${esc(short(due))} paycheck</b><span class="small muted">A quick checklist before you move on</span></span><span class="go">Close out</span></button>`); }
   { const R = reconReminder(); if (R && latest) banners.push(`<div class="banner" style="flex-wrap:wrap"><span class="dot" style="background:var(--income)"></span><span style="flex:1;min-width:200px"><b>Double-check ${esc(monthName(R.month))} statements</b><span class="small muted">${esc(R.due.map(d => SOURCES[d.src]).join(", "))}</span></span><span class="row" style="gap:6px"><button class="btn sm" data-act="recon-open" data-src="${esc(R.due[0].src)}" data-m="${esc(R.month)}">Match</button><button class="btn ghost sm" data-act="recon-snooze" data-m="${esc(R.month)}">Skip this month</button></span></div>`); }
   { const w = latest ? backupWarning() : null; if (w) banners.push(`<button class="banner" data-act="open-settings-sync"><span class="dot" style="background:var(--debt)"></span><span><b>Backups may have stopped</b><span class="small muted">${esc(w)}</span></span><span class="go">Check</span></button>`); }
@@ -1363,7 +1398,7 @@ function txSheet(t){
 function periodSheet(edit){
   const list = periodList(), last = list[list.length-1];
   const p = edit ? list[S.pIdx] : null;
-  const date = edit ? p : (last ? addDays(last, 14) : todayIso());
+  const date = edit ? p : (last ? addDays(cycleDate(last), 14) : todayIso());
   const amt = edit ? S.periods[p].amount : (last ? S.periods[last].amount : "");
   openSheet(`<h2>${edit?"Edit paycheck":"New paycheck"}</h2>
     <label class="field"><span>Take-home amount on the paystub</span><input class="input bigamt num" id="p-amt" inputmode="decimal" value="${amt}" placeholder="$0.00"></label>
@@ -1539,6 +1574,15 @@ function closeoutInfo(p){
   const months = [...new Set([p.slice(0, 7), end.slice(0, 7)])];
   const unmatched = reconDue(months);
   return {p, end, c, L, inReview, amazonUnlabeled, toMove, unmatched, pend: pendingForPaycheck(p)};
+}
+function dupSheet(){
+  const dp = dupPaychecks(); if (!dp){ closeSheet(); return; }
+  const [e, l] = dp, row = p => { const per = S.periods[p], n = (per.txns || []).length; return `<div class="row" style="justify-content:space-between;padding:10px 14px;border-top:1px solid var(--line)"><span><b>${esc(short(p))} paycheck</b><br><span class="small muted">${n} charge${n===1?"":"s"}</span></span><b class="num">${money(+per.amount || 0)}</b></div>`; };
+  openSheet(`<h2>Combine these paychecks?</h2>
+    <p class="muted" style="margin:-6px 0 12px">They start only ${dayGap(e, l)} day${dayGap(e, l)===1?"":"s"} apart. If you were paid early, it’s one paycheck entered twice, and both are being counted. Combining keeps one paycheck starting ${esc(short(e))} (the day the money arrived), moves all the charges into it, and keeps your usual payday on ${esc(short(l))} so every other week carries on from there.</p>
+    <div class="list" style="padding:0">${row(e)}${row(l)}</div>
+    <p style="margin:14px 0 8px"><b>Which amount is the real paycheck?</b></p>
+    <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn" data-act="dup-do" data-e="${e}" data-l="${l}" data-from="early">${money(+S.periods[e].amount || 0)} (${esc(short(e))})</button><button class="btn" data-act="dup-do" data-e="${e}" data-l="${l}" data-from="late">${money(+S.periods[l].amount || 0)} (${esc(short(l))})</button><button class="btn ghost" data-act="close">Not now</button></div>`);
 }
 function closeoutDue(){
   const list = periodList(), latest = list[list.length - 1], today = todayIso();
@@ -2769,8 +2813,15 @@ async function confirmItemsRun(items, snap){
   const hasHome = periodList().length > 0 || newPayDates.length > 0;
   if (!hasHome && items.some(i => i.fund !== "paycheck" && i.fund !== "skip")){ toast("Add a paycheck first so charges have somewhere to go."); return; }
   // paychecks first so later charges land in them
+  const matchedPays = [];
   items.filter(i => i.fund === "paycheck").sort((a,b)=>a.date.localeCompare(b.date)).forEach(it => {
-    if (!S.periods[it.date]){ S.periods[it.date] = {kind:"period", date: it.date, amount: r2(it.flow), txns: []}; createdPays.push(it.date); }
+    // A deposit a day or two off the paycheck you already have is the SAME paycheck (paid early/late), not a new one.
+    const near = S.periods[it.date] ? null : nearPaycheck(it.date);
+    if (near){ S.periods[near].amount = r2(it.flow); touched.add(near); matchedPays.push([it.date, near]); pays++; return; }
+    if (!S.periods[it.date]){
+      const usual = usualFor(it.date);
+      S.periods[it.date] = {kind:"period", date: it.date, amount: r2(it.flow), txns: []}; if (usual) S.periods[it.date].usual = usual; createdPays.push(it.date);
+    }
     else S.periods[it.date].amount = r2(it.flow);
     touched.add(it.date); pays++;
   });
@@ -2787,7 +2838,8 @@ async function confirmItemsRun(items, snap){
   const saves = [saveInbox(), ...[...touched].map(savePeriod)];
   saveRules();
   await Promise.all(saves);
-  const msg = [made && `${made} added`, pays && `${pays} paycheck${pays>1?"s":""} started`, skipped && `${skipped} skipped`].filter(Boolean).join(", ") + ".";
+  const started = pays - matchedPays.length;
+  const msg = [made && `${made} added`, started > 0 && `${started} paycheck${started>1?"s":""} started`, matchedPays.length && `${matchedPays.map(([d, n]) => `${short(d)} deposit matched to the ${short(n)} paycheck`).join(", ")}`, skipped && `${skipped} skipped`].filter(Boolean).join(", ") + ".";
   const hid = logHist({kind: "confirm", text: `Confirmed ${items.length === 1 ? "“" + items[0].desc + "” (" + money(Math.abs(items[0].flow)) + ")" : items.length + " charges"}${skipped ? `, ${skipped} skipped` : ""}`, items, added, createdPays});
   toastUndo(msg, snap, hid);
 }
@@ -3566,7 +3618,9 @@ document.addEventListener("click", async e => {
     else {
       const d = $("#p-date").value; if (!d){ toast("Pick the paystub date."); return; }
       if (S.periods[d]){ toast("There’s already a paycheck on that date."); return; }
-      S.periods[d] = {kind:"period", date:d, amount:amt, txns:[]}; if (note) S.periods[d].note = note;
+      { const nb = nearPaycheck(d); if (nb){ const n = Math.abs(dayGap(nb, d)); toast(`There’s already a paycheck starting ${short(nb)}, just ${n} day${n===1?"":"s"} away. If you were paid early or late, edit that one instead.`); return; } }
+      const usual = usualFor(d);
+      S.periods[d] = {kind:"period", date:d, amount:amt, txns:[]}; if (note) S.periods[d].note = note; if (usual) S.periods[d].usual = usual;
       S.pIdx = periodList().indexOf(d); closeSheet(); render(); savePeriod(d); toast(`Started the ${short(d)} paycheck.`);
     }
   }
@@ -3704,6 +3758,8 @@ document.addEventListener("click", async e => {
     else if (then.type === "health") healthFix(then.i);
     else if (then.type === "confirm"){ S.closedOk = true; confirmItems(then.ids); S.closedOk = false; } }
   else if (a === "co-open") closeoutSheet(el.dataset.p);
+  else if (a === "dup-open") dupSheet();
+  else if (a === "dup-do"){ closeSheet(); combinePaychecks(el.dataset.e, el.dataset.l, el.dataset.from); }
   else if (a === "co-review"){ closeSheet(); go("review"); }
   else if (a === "co-amazon"){ closeSheet(); S.qMode = "amazon-unlabeled"; S.qf = {from: el.dataset.p, to: periodEnd(el.dataset.p)}; go("search"); }
   else if (a === "co-close"){ const p = el.dataset.p; S.periods[p].closed = {at: Date.now()}; logHist({kind: "note", text: `Closed out the ${short(p)} paycheck`}); savePeriod(p); closeSheet(); render(); toast(`The ${short(p)} paycheck is closed.`); }

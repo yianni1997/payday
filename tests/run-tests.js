@@ -15,7 +15,7 @@ const ctx = {
   console, Math, Date, JSON, Intl, Promise, setTimeout: () => 0, clearTimeout: () => {}, setInterval: () => 0,
   localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } },
   sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
-  document: dummy(), navigator: dummy(), location: { search: "", href: "http://x/", pathname: "/", origin: "http://x", hash: "" },
+  document: dummy(), navigator: dummy(), location: { search: "", href: "http://x/", pathname: "/", origin: "http://x", hostname: "x", hash: "" },
   history: dummy(), matchMedia: () => ({ matches: false, addEventListener(){} }), addEventListener(){}, removeEventListener(){},
   fetch: () => Promise.reject(new Error("offline")), crypto: require("crypto").webcrypto, TextEncoder, TextDecoder, URL, URLSearchParams, Blob: function(){}, FormData: function(){},
   caches: dummy(), firebase: undefined, pdfjsLib: undefined, JSZip: undefined, Event: function(){}, CustomEvent: function(){}, requestAnimationFrame: () => 0,
@@ -23,7 +23,7 @@ const ctx = {
 ctx.window = ctx; ctx.self = ctx; ctx.globalThis = ctx;
 vm.createContext(ctx);
 vm.runInContext(code + `
-;globalThis.__api = {balLine, acctValue, acctBasis, FB, store, plaidLoad, lbPublish, lbBalMeta, cacheBalances, PL, pendingForPaycheck, pullForce, pendingAuto, closeoutInfo, parseActivityText, guessPasteSrc, addImport, applyDocs, lbSummary, lbSummary, lbCode, lbAccounts, S, calc, periodList, todayIso, addDays, r2, parseQuery, billDates, billPaid, safeInfo, debtSim, sinkShare, whatIf, noSpendInfo, biggestChange, netWorth, gasStats, icsText, plan, addMonthsIso, paychecksUntil, watchArrived, parseStub, cardCycle, dupGroups, unusualCharges, ruleReach, moneyInMatches, recapData, taxData, roundUps, norm, sureFund, checkinData, checkinDue, forecastInfo, upcomingPaychecks, parseBankText, debtBal, challengeInfo, suggestedLimits, tagSpent, weekSpent, monthlyNeed};`, ctx, { filename: "app.js+plan.js" });
+;globalThis.__api = {balLine, acctValue, acctBasis, FB, store, plaidLoad, lbPublish, lbBalMeta, cacheBalances, PL, pendingForPaycheck, pullForce, pendingAuto, closeoutInfo, parseActivityText, guessPasteSrc, addImport, applyDocs, lbSummary, lbSummary, lbCode, lbAccounts, S, calc, periodList, todayIso, addDays, r2, parseQuery, billDates, billPaid, safeInfo, debtSim, sinkShare, whatIf, noSpendInfo, biggestChange, netWorth, gasStats, icsText, plan, addMonthsIso, paychecksUntil, watchArrived, parseStub, cardCycle, dupGroups, unusualCharges, ruleReach, moneyInMatches, recapData, taxData, roundUps, norm, sureFund, checkinData, checkinDue, forecastInfo, upcomingPaychecks, parseBankText, debtBal, challengeInfo, suggestedLimits, tagSpent, weekSpent, monthlyNeed, cycleDate, nearPaycheck, usualFor, dupPaychecks, combinePaychecks, confirmItemsRun, nextPayday, periodEnd, periodList};`, ctx, { filename: "app.js+plan.js" });
 const A = ctx.__api;
 
 let pass = 0, fail = 0;
@@ -508,4 +508,59 @@ liveTest.then(() => {
   eq("accounts line: an account never checked live says it's stored", /stored by Plaid/.test(line2), true);
 });
 
-setTimeout(() => { console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0); }, 50);
+
+// ---------- v55: a paycheck that lands early or late ----------
+liveTest.then(async () => {
+  const dep = (date, flow) => ({id: Math.random().toString(36).slice(2), date, desc: "ACME PAYROLL", flow, fund: "paycheck", status: "pending"});
+  // early deposit: starts the day money arrives, schedule stays on the usual Friday
+  reset("2026-11-30");
+  A.S.periods["2026-11-13"] = {kind: "period", date: "2026-11-13", amount: 1500, txns: []};
+  await A.confirmItemsRun([dep("2026-11-26", 1500)], null);
+  eq("early deposit starts a paycheck on the day it arrived", A.periodList(), ["2026-11-13", "2026-11-26"]);
+  eq("early paycheck remembers the usual Friday", A.S.periods["2026-11-26"].usual, "2026-11-27");
+  eq("the next payday carries on from the usual Friday", A.nextPayday(), "2026-12-11");
+  eq("the early paycheck ends the day before the next usual payday", A.periodEnd("2026-11-26"), "2026-12-10");
+  eq("the earlier paycheck ends the day before the early one", A.periodEnd("2026-11-13"), "2026-11-25");
+  // on-time deposit: no usual date needed
+  reset("2026-11-30");
+  A.S.periods["2026-11-13"] = {kind: "period", date: "2026-11-13", amount: 1500, txns: []};
+  await A.confirmItemsRun([dep("2026-11-27", 1500)], null);
+  eq("on-time deposit has no usual date", [A.periodList(), A.S.periods["2026-11-27"].usual], [["2026-11-13", "2026-11-27"], undefined]);
+  eq("next payday after an on-time one", A.nextPayday(), "2026-12-11");
+  // a deposit next to a paycheck you already have is the SAME paycheck
+  reset("2026-11-30");
+  A.S.periods["2026-11-13"] = {kind: "period", date: "2026-11-13", amount: 1500, txns: []};
+  A.S.periods["2026-11-27"] = {kind: "period", date: "2026-11-27", amount: 1400, txns: []};
+  await A.confirmItemsRun([dep("2026-11-26", 1573.63)], null);
+  eq("deposit a day off an existing paycheck does not start a second one", A.periodList(), ["2026-11-13", "2026-11-27"]);
+  eq("and updates that paycheck's amount", A.S.periods["2026-11-27"].amount, 1573.63);
+  // a deposit 14 days later is a normal new paycheck
+  await A.confirmItemsRun([dep("2026-12-11", 1500)], null);
+  eq("a deposit 14 days on is a new paycheck", A.periodList(), ["2026-11-13", "2026-11-27", "2026-12-11"]);
+  // helpers
+  eq("nearPaycheck sees 6 days but not 7", [A.nearPaycheck("2026-12-03"), A.nearPaycheck("2026-12-04")], ["2026-11-27", null]);
+  // the mess from before: Nov 13, Nov 26 (deposit) and Nov 27 (started by hand) are all counted
+  reset("2026-11-30");
+  A.S.periods["2026-11-13"] = {kind: "period", date: "2026-11-13", amount: 1573.63, txns: [tx("2026-11-20", 200)], closed: {at: 1}};
+  A.S.periods["2026-11-26"] = {kind: "period", date: "2026-11-26", amount: 1573.63, txns: [tx("2026-11-26", 40)]};
+  A.S.periods["2026-11-27"] = {kind: "period", date: "2026-11-27", amount: 1573.63, txns: [tx("2026-11-29", 188.05)]};
+  eq("two paychecks a day apart are flagged", A.dupPaychecks(), ["2026-11-26", "2026-11-27"]);
+  const owedBefore = A.calc("2026-11-26").savings + A.calc("2026-11-27").savings;
+  A.combinePaychecks("2026-11-26", "2026-11-27", "early");
+  eq("combining leaves one paycheck from the day the money arrived", A.periodList(), ["2026-11-13", "2026-11-26"]);
+  eq("it keeps the usual Friday", A.S.periods["2026-11-26"].usual, "2026-11-27");
+  eq("all the charges moved into it", A.S.periods["2026-11-26"].txns.map(t => t.amount).sort((a, b) => a - b), [40, 188.05]);
+  eq("only one paycheck is counted now", A.S.periods["2026-11-26"].amount, 1573.63);
+  near("savings owed is for one paycheck (46% of pay + half of last paycheck's leftover), not two", A.calc("2026-11-26").savings, 970.07);
+  eq("and far less than when both were counted", A.calc("2026-11-26").savings < owedBefore - 700, true);
+  eq("no more duplicate warning", A.dupPaychecks(), null);
+  eq("the next payday is the Friday after", A.nextPayday(), "2026-12-11");
+  // picking the later amount instead
+  reset("2026-11-30");
+  A.S.periods["2026-11-26"] = {kind: "period", date: "2026-11-26", amount: 1000, txns: []};
+  A.S.periods["2026-11-27"] = {kind: "period", date: "2026-11-27", amount: 1573.63, txns: []};
+  A.combinePaychecks("2026-11-26", "2026-11-27", "late");
+  eq("combine can keep the other amount", [A.periodList(), A.S.periods["2026-11-26"].amount], [["2026-11-26"], 1573.63]);
+});
+
+setTimeout(() => { console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0); }, 400);
