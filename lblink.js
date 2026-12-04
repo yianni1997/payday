@@ -2,7 +2,7 @@
    A small numbers-only summary other apps can read: paycheck buckets, goals, Review count, subscriptions,
    spending limits, bills and your live account balances (from Accounts). It does include names:
    subscription, bill and category names, and bank names with the last digits of each account. */
-const LB = {timer: null, last: "", day: "", balAt: 0, diag: ""};
+const LB = {timer: null, last: "", day: "", balAt: 0, diag: "", movesDirty: false};
 function lbNextDue(last, freq){
   const t = todayIso(); let d = toD(last);
   const step = () => {
@@ -28,6 +28,16 @@ function lbBalMeta(){
   const b = Object.values((typeof plan === "function" && plan().balances) || {}).filter(a => a && typeof a.cur === "number");
   const ts = Math.max(0, ...b.map(a => a.ts || 0));
   return {at: ts || null, live: b.some(a => a.live)};
+}
+// Savings moves confirmed with "I moved" (newest last, last 50). Each id is the move's own transaction id and is never reused or
+// changed. If the move is later undone (its charge deleted, or no longer counted as savings) the entry stays with undone: true.
+function lbMoves(){
+  const log = Array.isArray(S.settings.savingsMoves) ? S.settings.savingsMoves : [], live = {};
+  periodList().forEach(p => (S.periods[p].txns || []).forEach(t => { if (t.fund === "savings") live[t.id] = true; }));
+  return log.slice(-50).map(m => {
+    if (!m.undone && S.ready && !live[m.id]){ m.undone = true; LB.movesDirty = true; }   // remembered for good, so it can't flip back
+    const e = {id: m.id, amount: m.amount, at: m.at}; if (m.undone) e.undone = true; return e;
+  });
 }
 function lbSummary(){
   const list = periodList(); if (!list.length) return null;
@@ -59,7 +69,8 @@ function lbSummary(){
     milestones: recent,
     subs: {upcoming, changes, count: subs.length, yearly: r2(subs.reduce((a, s) => a + s.yearly, 0))},
     budgets, bills, topCats, daily, dailyFrom: from > list[0] ? from : list[0],
-    accounts: lbAccounts(), balances: lbBalMeta()
+    accounts: lbAccounts(), balances: lbBalMeta(),
+    savingsMoves: lbMoves()
   };
 }
 // force = always write (a new "at" even if nothing changed). opts.skipBalances = the caller just refreshed the balances itself.
@@ -86,6 +97,7 @@ async function lbPublish(force, opts){
   }
   let s; try{ s = lbSummary(); }catch(e){ LB.diag = "Couldn't build the summary: " + e.message; return; }
   if (!s){ LB.diag = "Not sent: no paycheck periods yet."; return; }
+  if (LB.movesDirty){ LB.movesDirty = false; store.save("settings", S.settings); }
   const json = JSON.stringify(s), day = todayIso();
   LB.diag = note || (s.accounts.length ? "Sent with " + s.accounts.length + " account balance" + (s.accounts.length === 1 ? "" : "s") + "." : "Sent, but no account balances yet. Open the Accounts tab, let your banks load, then try again.");
   if (!force && json === LB.last && LB.day === day) return;

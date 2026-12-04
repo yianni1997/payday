@@ -39,8 +39,9 @@ const SOURCES = {
 };
 /* ---------- version ---------- */
 // Bump APP_VERSION (and the cache name in sw.js to match) with every update, and add a line to CHANGES.
-const APP_VERSION = 55, APP_DATE = "2026-11-30";
+const APP_VERSION = 56, APP_DATE = "2026-12-04";
 const CHANGES = [
+  [56, "2026-12-04", "LifeBud’s summary now lists the savings moves you confirmed with “I moved” (newest last, last 50). Each has its own id, and if you undo one it stays listed as undone, so LifeBud can keep a hand-entered savings account in step."],
   [55, "2026-11-30", "A paycheck that lands a day or two early or late no longer breaks the schedule: it starts the day the money arrives and your every-other-week payday carries on. A deposit within 6 days of a paycheck you already have is matched to it instead of starting a second one, and a new banner offers to combine two paychecks that are really one."],
   [54, "2026-11-28", "Bank accounts now count their Available balance (includes pending deposits) in Net worth, with a switch for the posted balance. The Accounts tab no longer says “stored” right after a live check, and explains Current vs Available. LifeBud’s summary says which balance Payday counts."],
   [53, "2026-11-28", "Refresh list now checks your banks for live balances, shows each account’s balance and how fresh it is, and rewrites LifeBud’s summary every time balances refresh. Live balances need the v53 server update."],
@@ -1429,6 +1430,11 @@ function itemSheet(it){
     <label class="row small" style="gap:10px;margin:-2px 0 16px;flex-wrap:nowrap"><input type="checkbox" id="i-always" style="width:20px;height:20px;flex:none" ${(S.rules.names||{})[norm(orig)]?"checked":""}><span>Always rename “${esc(orig)}” to this name <span class="muted">(${(() => { const n = ruleReach(norm(orig)); return n === 1 ? "just this charge so far" : `affects ${n} charges you already have`; })()})</span></span></label>
     <p class="small muted" style="margin:-6px 0 14px">Bank shows: ${esc(orig)}</p>
     <div class="row" style="justify-content:flex-end"><button class="btn ghost" data-act="close">Cancel</button><button class="btn" data-act="save-item" data-id="${esc(it.id)}">Save</button></div>`);
+}
+// Keep a small log of the moves you confirmed with "I moved", for LifeBud (see lbMoves in lblink.js). The id is the charge's own id.
+function logSavingsMove(t){
+  S.settings.savingsMoves = [...(S.settings.savingsMoves || []), {id: t.id, amount: r2(+t.amount), at: Date.now()}].slice(-50);
+  if (typeof lbSchedule === "function") lbSchedule();
 }
 function movedSheet(){
   const per = periodList(), L = savingsLedger(per[per.length-1]);
@@ -3832,7 +3838,8 @@ document.addEventListener("click", async e => {
     const p = periodFor(date || todayIso()); if (!p){ toast("Add a paycheck first."); return; }
     const t = {id: uid(), date: date || todayIso(), desc: "Moved to savings", amount: amt, fund: "savings", src: "manual"}; if (note) t.details = note;
     (S.periods[p].txns = S.periods[p].txns || []).push(t);
-    closeSheet(); render(); await savePeriod(p); toast(`${money(amt)} counted as moved to savings.`);
+    logSavingsMove(t);
+    closeSheet(); render(); await Promise.all([savePeriod(p), store.save("settings", S.settings)]); toast(`${money(amt)} counted as moved to savings.`);
   }
   else if (a === "save-settings"){
     const g = sel => parseFloat($(sel).value);

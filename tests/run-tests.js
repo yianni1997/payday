@@ -23,7 +23,7 @@ const ctx = {
 ctx.window = ctx; ctx.self = ctx; ctx.globalThis = ctx;
 vm.createContext(ctx);
 vm.runInContext(code + `
-;globalThis.__api = {balLine, acctValue, acctBasis, FB, store, plaidLoad, lbPublish, lbBalMeta, cacheBalances, PL, pendingForPaycheck, pullForce, pendingAuto, closeoutInfo, parseActivityText, guessPasteSrc, addImport, applyDocs, lbSummary, lbSummary, lbCode, lbAccounts, S, calc, periodList, todayIso, addDays, r2, parseQuery, billDates, billPaid, safeInfo, debtSim, sinkShare, whatIf, noSpendInfo, biggestChange, netWorth, gasStats, icsText, plan, addMonthsIso, paychecksUntil, watchArrived, parseStub, cardCycle, dupGroups, unusualCharges, ruleReach, moneyInMatches, recapData, taxData, roundUps, norm, sureFund, checkinData, checkinDue, forecastInfo, upcomingPaychecks, parseBankText, debtBal, challengeInfo, suggestedLimits, tagSpent, weekSpent, monthlyNeed, cycleDate, nearPaycheck, usualFor, dupPaychecks, combinePaychecks, confirmItemsRun, nextPayday, periodEnd, periodList};`, ctx, { filename: "app.js+plan.js" });
+;globalThis.__api = {balLine, acctValue, acctBasis, FB, store, plaidLoad, lbPublish, lbBalMeta, cacheBalances, PL, pendingForPaycheck, pullForce, pendingAuto, closeoutInfo, parseActivityText, guessPasteSrc, addImport, applyDocs, lbSummary, lbSummary, lbCode, lbAccounts, S, calc, periodList, todayIso, addDays, r2, parseQuery, billDates, billPaid, safeInfo, debtSim, sinkShare, whatIf, noSpendInfo, biggestChange, netWorth, gasStats, icsText, plan, addMonthsIso, paychecksUntil, watchArrived, parseStub, cardCycle, dupGroups, unusualCharges, ruleReach, moneyInMatches, recapData, taxData, roundUps, norm, sureFund, checkinData, checkinDue, forecastInfo, upcomingPaychecks, parseBankText, debtBal, challengeInfo, suggestedLimits, tagSpent, weekSpent, monthlyNeed, cycleDate, nearPaycheck, usualFor, dupPaychecks, combinePaychecks, confirmItemsRun, nextPayday, periodEnd, periodList, logSavingsMove, lbMoves, LB};`, ctx, { filename: "app.js+plan.js" });
 const A = ctx.__api;
 
 let pass = 0, fail = 0;
@@ -510,7 +510,7 @@ liveTest.then(() => {
 
 
 // ---------- v55: a paycheck that lands early or late ----------
-liveTest.then(async () => {
+const v55Test = liveTest.then(async () => {
   const dep = (date, flow) => ({id: Math.random().toString(36).slice(2), date, desc: "ACME PAYROLL", flow, fund: "paycheck", status: "pending"});
   // early deposit: starts the day money arrives, schedule stays on the usual Friday
   reset("2026-11-30");
@@ -561,6 +561,51 @@ liveTest.then(async () => {
   A.S.periods["2026-11-27"] = {kind: "period", date: "2026-11-27", amount: 1573.63, txns: []};
   A.combinePaychecks("2026-11-26", "2026-11-27", "late");
   eq("combine can keep the other amount", [A.periodList(), A.S.periods["2026-11-26"].amount], [["2026-11-26"], 1573.63]);
+});
+
+
+// ---------- v56: savingsMoves in the LifeBud summary ----------
+v55Test.then(() => {
+  reset("2026-12-04");
+  A.S.ready = true;
+  A.S.periods["2026-11-26"] = {kind: "period", date: "2026-11-26", amount: 1500, txns: [tx("2026-11-27", 50, "savings", "Moved to savings")]};
+  const old = A.S.periods["2026-11-26"].txns[0];   // confirmed before the feature: never listed
+  eq("savingsMoves starts empty (older moves are not listed)", A.lbSummary().savingsMoves, []);
+  const m1 = tx("2026-12-03", 300, "savings", "Moved to savings"), m2 = tx("2026-12-04", 125.5, "savings", "Moved to savings");
+  A.S.periods["2026-11-26"].txns.push(m1); A.logSavingsMove(m1);
+  A.S.periods["2026-11-26"].txns.push(m2); A.logSavingsMove(m2);
+  let L = A.lbSummary().savingsMoves;
+  eq("lists the confirmed moves, newest last", L.map(x => [x.id, x.amount]), [[m1.id, 300], [m2.id, 125.5]]);
+  eq("each entry has just id, amount, at (epoch ms)", L.map(x => Object.keys(x).join(",") + ":" + (typeof x.at)), ["id,amount,at:number", "id,amount,at:number"]);
+  eq("no undone key unless undone", L.some(x => "undone" in x), false);
+  const keys = Object.keys(A.lbSummary());
+  eq("the rest of the summary is still there", ["v", "app", "version", "url", "period", "personal", "gas", "debt", "savings", "review", "goals", "milestones", "subs", "budgets", "bills", "topCats", "daily", "dailyFrom", "accounts", "balances"].every(k => keys.includes(k)), true);
+  // undo: delete the charge
+  A.S.periods["2026-11-26"].txns = A.S.periods["2026-11-26"].txns.filter(x => x.id !== m1.id);
+  L = A.lbSummary().savingsMoves;
+  eq("an undone move stays listed, marked undone, id and amount unchanged", L.map(x => [x.id, x.amount, x.undone === true]), [[m1.id, 300, true], [m2.id, 125.5, false]]);
+  eq("the undone mark is remembered in settings so it is saved", A.S.settings.savingsMoves.map(x => !!x.undone), [true, false]);
+  A.S.periods["2026-11-26"].txns.push(m1);
+  eq("it can't flip back once undone", A.lbSummary().savingsMoves[0].undone, true);
+  // a charge changed away from savings counts as undone too
+  m2.fund = "personal";
+  eq("moving the charge out of savings marks it undone", A.lbSummary().savingsMoves[1].undone, true);
+  // only the last 50, ids never reused
+  reset("2026-12-04"); A.S.ready = true;
+  A.S.periods["2026-11-26"] = {kind: "period", date: "2026-11-26", amount: 1500, txns: []};
+  const ids = [];
+  for (let k = 0; k < 55; k++){ const m = tx("2026-12-04", k + 1, "savings"); A.S.periods["2026-11-26"].txns.push(m); A.logSavingsMove(m); ids.push(m.id); }
+  L = A.lbSummary().savingsMoves;
+  eq("keeps the last 50, newest last", [L.length, L[0].amount, L[49].amount], [50, 6, 55]);
+  eq("ids are all different", new Set(ids).size, 55);
+  // the server's summary carries it too (it builds from the same saved settings and charges)
+  const { buildSummary } = require(path.join(__dirname, "..", "server", "summary.js"));
+  const pageCode = ["app.js", "lblink.js", "plan.js"].map(f => fs.readFileSync(path.join(__dirname, "..", f), "utf8")).join("\n;\n");
+  const docs = { settings: { personalPct: 0.44, savingsPct: 0.46, debtPct: 0.05, gasBudget: 60, extraSavingsPct: 0.5, extraGasPct: 0, leftoverFrom: "2026-10-16", leftoverSavePct: 0.5, selfName: "Me",
+      savingsMoves: [{ id: "k1", amount: 200, at: 111 }, { id: "k2", amount: 75, at: 222 }] },
+    "p-2026-11-26": { kind: "period", date: "2026-11-26", amount: 1500, txns: [{ id: "k1", date: "2026-12-01", amount: 200, fund: "savings", desc: "Moved to savings" }] }, inbox: { items: [], seen: [] }, plan: {} };
+  const sv = buildSummary(pageCode, docs, { url: "http://x/", now: "2026-12-04T12:00:00" });
+  eq("server summary: lists moves and marks the one whose charge is gone as undone", sv.savingsMoves, [{ id: "k1", amount: 200, at: 111 }, { id: "k2", amount: 75, at: 222, undone: true }]);
 });
 
 setTimeout(() => { console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0); }, 400);
